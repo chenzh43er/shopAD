@@ -50,10 +50,10 @@ const FINANCE_EXPORT_SELECT =
   "id, order_no, shipping_order_no, product_id, product_name, created_at, updated_at, total_amount, owner_member, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, status";
 /** 物流导出仅需标红列对应字段；寄件等黑列由前端按模板固定填充 */
 const LOGISTICS_EXPORT_SELECT =
-  "id, order_no, product_id, customer_name, customer_phone, shipping_province, shipping_city, shipping_district, shipping_detail, shipping_address, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, remark, cod_amount, total_amount";
+  "id, order_no, product_id, customer_name, customer_phone, shipping_province, shipping_city, shipping_district, shipping_detail, shipping_address, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, remark, cod_amount, total_amount, cod_paid";
 /** 全部订单导出：业务可读字段（不含内部 UUID） */
 const FULL_EXPORT_SELECT =
-  "id, order_no, shipping_order_no, product_id, product_name, package_name, package_name_external, sku_code, sku_snapshot, unit_price, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_province, shipping_city, shipping_district, shipping_detail, shipping_address, total_amount, cod_amount, shipping_fee, shipping_amount, other_fee, status, review_status, payment_type, payment_method, remark, reject_reason, owner_member, weight, express_type, insurance_type, insurance_flag, item_value, product_amount, product_link, item_category, item_type, consignor_flag, consignor_name, consignor_phone, shipper_name, shipper_phone, shipper_province, shipper_city, shipper_district, shipper_address, shipper_address_info, reviewed_at, created_at, updated_at";
+  "id, order_no, shipping_order_no, product_id, product_name, package_name, package_name_external, sku_code, sku_snapshot, unit_price, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_province, shipping_city, shipping_district, shipping_detail, shipping_address, total_amount, cod_amount, shipping_fee, shipping_amount, other_fee, status, review_status, payment_type, payment_method, remark, reject_reason, owner_member, weight, express_type, insurance_type, insurance_flag, item_value, product_amount, product_link, item_category, item_type, consignor_flag, consignor_name, consignor_phone, shipper_name, shipper_phone, shipper_province, shipper_city, shipper_district, shipper_address, shipper_address_info, reviewed_at, created_at, updated_at, cod_paid";
 
 type ExportRangeQuery = {
   range: (
@@ -88,10 +88,10 @@ async function fetchAllExportRows(
 }
 /** 列表页所需列 + 审核人 / 币种 embed（单次查询，减少往返） */
 const ORDER_LIST_SELECT =
-  "id, order_no, shipping_order_no, product_id, product_name, package_name, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_address, shipping_province, shipping_city, shipping_district, shipping_detail, total_amount, shipping_fee, shipping_amount, product_amount, product_link, free_shipping, status, review_status, reject_reason, remark, owner_member, reviewed_by, payment_type, created_at, updated_at, reviewer:profiles!orders_reviewed_by_fkey(id, display_name), product:products!orders_product_id_fkey(currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix))";
+  "id, order_no, shipping_order_no, product_id, product_name, package_name, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_address, shipping_province, shipping_city, shipping_district, shipping_detail, total_amount, shipping_fee, shipping_amount, product_amount, product_link, free_shipping, status, review_status, reject_reason, remark, owner_member, reviewed_by, payment_type, cod_paid, created_at, updated_at, reviewer:profiles!orders_reviewed_by_fkey(id, display_name), product:products!orders_product_id_fkey(currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix))";
 /** 带地区筛选时用 !inner，避免把地区展开成超大 product_id IN (...) */
 const ORDER_LIST_SELECT_REGION =
-  "id, order_no, shipping_order_no, product_id, product_name, package_name, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_address, shipping_province, shipping_city, shipping_district, shipping_detail, total_amount, shipping_fee, shipping_amount, product_amount, product_link, free_shipping, status, review_status, reject_reason, remark, owner_member, reviewed_by, payment_type, created_at, updated_at, reviewer:profiles!orders_reviewed_by_fkey(id, display_name), product:products!orders_product_id_fkey!inner(region_id, currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix))";
+  "id, order_no, shipping_order_no, product_id, product_name, package_name, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_address, shipping_province, shipping_city, shipping_district, shipping_detail, total_amount, shipping_fee, shipping_amount, product_amount, product_link, free_shipping, status, review_status, reject_reason, remark, owner_member, reviewed_by, payment_type, cod_paid, created_at, updated_at, reviewer:profiles!orders_reviewed_by_fkey(id, display_name), product:products!orders_product_id_fkey!inner(region_id, currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix))";
 
 function parseCsvIds(raw: unknown): string[] {
   const parts: string[] = [];
@@ -2488,6 +2488,7 @@ ordersRoutes.post("/logistics-export", async (c) => {
       .join(",");
     const codAmount = asNumberOrEmpty(row.cod_amount);
     const totalAmount = asNumberOrEmpty(row.total_amount);
+    const codPaid = row.cod_paid === true;
     const productId =
       typeof row.product_id === "string" ? row.product_id : "";
 
@@ -2499,7 +2500,7 @@ ordersRoutes.post("/logistics-export", async (c) => {
       sku_quantity: formatSkuQuantityWithGifts(row, giftLookup(productId)),
       remark: asText(row.remark),
       order_no: asText(row.order_no),
-      cod_amount: codAmount === "" ? totalAmount : codAmount,
+      cod_amount: codPaid ? 0 : codAmount === "" ? totalAmount : codAmount,
     };
   });
 
@@ -2643,7 +2644,8 @@ ordersRoutes.post("/full-export", async (c) => {
       quantity: orderPurchaseQty(row),
       package_count: asNumberOrEmpty(row.package_count),
       total_amount: asNumberOrEmpty(row.total_amount),
-      cod_amount: asNumberOrEmpty(row.cod_amount),
+      cod_amount:
+        row.cod_paid === true ? 0 : asNumberOrEmpty(row.cod_amount),
       shipping_fee: asNumberOrEmpty(row.shipping_fee),
       shipping_amount: asNumberOrEmpty(row.shipping_amount ?? row.shipping_fee),
       other_fee: asNumberOrEmpty(row.other_fee),
@@ -3660,6 +3662,171 @@ ordersRoutes.post("/batch-review", async (c) => {
             ),
           );
         }
+      }
+      await writeAuditLogs(supabase, auditEntries);
+    }
+  }
+
+  return c.json({ succeeded: outcome.succeeded, failed: outcome.failed });
+});
+
+/**
+ * 批量标记付款：只写入付款标记，不改订单状态、订单金额或代收货款原值。
+ * 导出时由各导出接口把已标记订单的「代收货款」映射为 0。
+ */
+ordersRoutes.post("/batch-mark-paid", async (c) => {
+  const body = (await c.req.json()) as { ids?: unknown };
+  const actor = actorFrom(c);
+
+  if (!Array.isArray(body.ids) || body.ids.length === 0) {
+    return c.json({ error: "请选择要标记付款的订单" }, 400);
+  }
+  const ids = body.ids.filter((id): id is string => typeof id === "string");
+  if (ids.length !== body.ids.length) {
+    return c.json({ error: "订单 ID 格式无效" }, 400);
+  }
+
+  const supabase = createServiceClient(c.env);
+  const [accessChecker, ordersResult] = await Promise.all([
+    createOrderAccessChecker(supabase, c),
+    supabase
+      .from("orders")
+      .select("id, status, payment_type, review_status, product_id, cod_paid")
+      .in("id", ids),
+  ]);
+  const { data: orders, error } = ordersResult;
+  if (error) return c.json({ error: error.message }, 500);
+
+  type MarkPaidOrder = BatchOrderRow & { cod_paid?: boolean };
+  const byId = new Map((orders ?? []).map((o) => [o.id, o]));
+  const { eligible, outcome } = partitionBatchOrders(ids, byId, accessChecker);
+  const toUpdate: MarkPaidOrder[] = [];
+
+  for (const order of eligible) {
+    if (order.payment_type !== "cod") {
+      outcome.failed.push({
+        id: order.id,
+        error: "非货到付款订单不可标记付款",
+      });
+      continue;
+    }
+    // 幂等：重复标记不重复写库，也不报错。
+    if (order.cod_paid === true) {
+      outcome.succeeded.push(order.id);
+      continue;
+    }
+    toUpdate.push(order);
+  }
+
+  if (toUpdate.length > 0) {
+    const now = new Date().toISOString();
+    const bulk = await bulkUpdateOrders(
+      supabase,
+      toUpdate.map((order) => order.id),
+      {
+        cod_paid: true,
+        cod_paid_at: now,
+        cod_paid_by: actor.id,
+        updated_by: actor.id,
+      },
+    );
+    if (!bulk.ok) {
+      markBulkUpdateFailure(toUpdate, outcome, bulk.error);
+    } else {
+      const auditEntries: WriteAuditInput[] = [];
+      for (const order of toUpdate) {
+        outcome.succeeded.push(order.id);
+        auditEntries.push({
+          entityType: "order",
+          entityId: order.id,
+          action: "cod_paid",
+          actor,
+          fromValue: "未付款",
+          toValue: "已付款",
+          remark: "标记付款；导出「代收货款」按 0 输出",
+        });
+      }
+      await writeAuditLogs(supabase, auditEntries);
+    }
+  }
+
+  return c.json({ succeeded: outcome.succeeded, failed: outcome.failed });
+});
+
+/**
+ * 批量取消标记付款：清除付款标记，不改订单状态、订单金额或代收货款原值。
+ * 取消后导出时「代收货款」恢复为原金额。
+ */
+ordersRoutes.post("/batch-unmark-paid", async (c) => {
+  const body = (await c.req.json()) as { ids?: unknown };
+  const actor = actorFrom(c);
+
+  if (!Array.isArray(body.ids) || body.ids.length === 0) {
+    return c.json({ error: "请选择要取消标记付款的订单" }, 400);
+  }
+  const ids = body.ids.filter((id): id is string => typeof id === "string");
+  if (ids.length !== body.ids.length) {
+    return c.json({ error: "订单 ID 格式无效" }, 400);
+  }
+
+  const supabase = createServiceClient(c.env);
+  const [accessChecker, ordersResult] = await Promise.all([
+    createOrderAccessChecker(supabase, c),
+    supabase
+      .from("orders")
+      .select("id, status, payment_type, review_status, product_id, cod_paid")
+      .in("id", ids),
+  ]);
+  const { data: orders, error } = ordersResult;
+  if (error) return c.json({ error: error.message }, 500);
+
+  type UnmarkPaidOrder = BatchOrderRow & { cod_paid?: boolean };
+  const byId = new Map((orders ?? []).map((o) => [o.id, o]));
+  const { eligible, outcome } = partitionBatchOrders(ids, byId, accessChecker);
+  const toUpdate: UnmarkPaidOrder[] = [];
+
+  for (const order of eligible) {
+    if (order.payment_type !== "cod") {
+      outcome.failed.push({
+        id: order.id,
+        error: "非货到付款订单不可取消标记付款",
+      });
+      continue;
+    }
+    // 幂等：未标记的订单直接视为成功。
+    if (order.cod_paid !== true) {
+      outcome.succeeded.push(order.id);
+      continue;
+    }
+    toUpdate.push(order);
+  }
+
+  if (toUpdate.length > 0) {
+    const bulk = await bulkUpdateOrders(
+      supabase,
+      toUpdate.map((order) => order.id),
+      {
+        cod_paid: false,
+        cod_paid_at: null,
+        cod_paid_by: null,
+        updated_by: actor.id,
+      },
+    );
+    if (!bulk.ok) {
+      markBulkUpdateFailure(toUpdate, outcome, bulk.error);
+    } else {
+      const auditEntries: WriteAuditInput[] = [];
+      for (const order of toUpdate) {
+        outcome.succeeded.push(order.id);
+        auditEntries.push({
+          entityType: "order",
+          entityId: order.id,
+          action: "cod_unpaid",
+          actor,
+          fromValue: "已付款",
+          toValue: "未付款",
+          remark: "取消标记付款；导出「代收货款」恢复原金额",
+        });
       }
       await writeAuditLogs(supabase, auditEntries);
     }

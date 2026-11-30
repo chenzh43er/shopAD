@@ -374,13 +374,8 @@ export function OrdersPage() {
   const isBatchShippingQuery = batchShippingOrderNos.length > 0;
   const isBatchQuery =
     isBatchOrderQuery || isBatchPhoneQuery || isBatchShippingQuery;
-  const enableRowSelection =
-    isPendingReview ||
-    isAwaitingConfirmTab ||
-    isAwaitingShipmentTab ||
-    isShippedTab ||
-    isInvalidTab ||
-    isSuperAdmin;
+  // 标记付款适用于全部 COD 列表，因此所有 Tab 都允许勾选。
+  const enableRowSelection = true;
   const exportOrderStatus:
     | "awaiting_confirm"
     | "cod_shipped"
@@ -934,6 +929,88 @@ export function OrdersPage() {
           await load();
         } catch (e) {
           message.error(e instanceof Error ? e.message : "批量确认失败");
+        } finally {
+          setBatching(false);
+        }
+      },
+    });
+  };
+
+  const batchMarkPaid = () => {
+    if (selectedRowKeys.length === 0) {
+      message.warning("请先勾选要标记付款的订单");
+      return;
+    }
+    Modal.confirm({
+      title: "标记付款",
+      content: `确认将选中的 ${selectedRowKeys.length} 笔订单标记为已付款？标记后导出的 Excel「代收货款」为 0；未标记订单保持原金额。`,
+      okText: "标记付款",
+      cancelText: "取消",
+      onOk: async () => {
+        setBatching(true);
+        try {
+          const res = await apiFetch<{
+            succeeded: string[];
+            failed: Array<{ id: string; error: string }>;
+          }>("/api/orders/batch-mark-paid", {
+            method: "POST",
+            body: JSON.stringify({ ids: selectedRowKeys }),
+          });
+          const ok = res.succeeded.length;
+          const fail = res.failed.length;
+          if (fail === 0) {
+            message.success(`已标记付款 ${ok} 笔订单`);
+          } else {
+            const detail = res.failed[0]?.error
+              ? `：${res.failed[0].error}`
+              : "";
+            message.warning(`标记付款 ${ok} 笔，失败 ${fail} 笔${detail}`);
+          }
+          setSelectedRowKeys([]);
+          await load();
+        } catch (e) {
+          message.error(e instanceof Error ? e.message : "标记付款失败");
+        } finally {
+          setBatching(false);
+        }
+      },
+    });
+  };
+
+  const batchUnmarkPaid = () => {
+    if (selectedRowKeys.length === 0) {
+      message.warning("请先勾选要取消标记付款的订单");
+      return;
+    }
+    Modal.confirm({
+      title: "取消标记付款",
+      content: `确认将选中的 ${selectedRowKeys.length} 笔订单取消付款标记？取消后导出的 Excel「代收货款」恢复为原金额。`,
+      okText: "取消标记付款",
+      cancelText: "返回",
+      onOk: async () => {
+        setBatching(true);
+        try {
+          const res = await apiFetch<{
+            succeeded: string[];
+            failed: Array<{ id: string; error: string }>;
+          }>("/api/orders/batch-unmark-paid", {
+            method: "POST",
+            body: JSON.stringify({ ids: selectedRowKeys }),
+          });
+          const ok = res.succeeded.length;
+          const fail = res.failed.length;
+          if (fail === 0) {
+            message.success(`已取消标记付款 ${ok} 笔订单`);
+          } else {
+            const detail = res.failed[0]?.error
+              ? `：${res.failed[0].error}`
+              : "";
+            message.warning(`取消标记付款 ${ok} 笔，失败 ${fail} 笔${detail}`);
+          }
+          setSelectedRowKeys([]);
+          await load();
+        } catch (e) {
+          message.error(e instanceof Error ? e.message : "取消标记付款失败");
         } finally {
           setBatching(false);
         }
@@ -1782,6 +1859,13 @@ export function OrdersPage() {
       render: (v: number, row) => formatMoney(v, row.currency),
     },
     {
+      title: "付款标记",
+      dataIndex: "cod_paid",
+      width: 96,
+      render: (v: boolean | null | undefined) =>
+        v ? <Tag color="green">已付款</Tag> : <Tag>未付款</Tag>,
+    },
+    {
       title: "运费",
       key: "shipping_fee",
       width: 100,
@@ -2095,6 +2179,24 @@ export function OrdersPage() {
             导出订单
           </Button>
         ) : null}
+        <Button
+          type="primary"
+          ghost
+          disabled={selectedRowKeys.length === 0}
+          loading={batching}
+          onClick={batchMarkPaid}
+        >
+          标记付款
+        </Button>
+        <Button
+          danger
+          ghost
+          disabled={selectedRowKeys.length === 0}
+          loading={batching}
+          onClick={batchUnmarkPaid}
+        >
+          取消标记付款
+        </Button>
         {isPendingReview ? (
           <>
             <Button

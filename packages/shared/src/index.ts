@@ -721,6 +721,10 @@ export interface Order {
   reviewed_by: string | null;
   reviewed_at: string | null;
   cod_amount: number | null;
+  /** 是否已标记付款；标记后导出「代收货款」按 0 输出 */
+  cod_paid: boolean;
+  /** 标记付款时间；未标记为 null */
+  cod_paid_at?: string | null;
   express_type: string | null;
   shipping_fee: number | null;
   /** 运费金额（与 shipping_fee 同步） */
