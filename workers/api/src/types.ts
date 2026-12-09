@@ -23,6 +23,10 @@ export interface Env {
    * 未配时回退商品绑定域名 host
    */
   STOREFRONT_REVALIDATE_URLS?: string;
+  /** 银行 webhook 路径 token（wrangler secret put BANK_WEBHOOK_SECRET） */
+  BANK_WEBHOOK_SECRET?: string;
+  /** 仅允许入账的银行 global_account_id */
+  BANK_GLOBAL_ACCOUNT_ID?: string;
   /**
    * CF R2（S3 兼容）。配齐后商品图直传 R2（ID 模式）；
    * 未配则回退 Supabase Storage。密钥走 wrangler secret / .dev.vars。

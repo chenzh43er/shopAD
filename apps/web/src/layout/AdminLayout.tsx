@@ -10,6 +10,7 @@ import {
   PayCircleOutlined,
   TeamOutlined,
   LinkOutlined,
+  WalletOutlined,
 } from "@ant-design/icons";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { USER_ROLE_LABELS } from "@shopad/shared";
@@ -33,6 +34,7 @@ function resolveSelectedKey(
   }
 
   if (pathname.startsWith("/cod")) return DEFAULT_COD_PATH;
+  if (pathname.startsWith("/payments")) return "/payments";
   if (pathname.startsWith("/products")) return "/products";
   if (pathname.startsWith("/shippers")) return "/shippers";
   if (pathname.startsWith("/address-regions")) return "/address-regions";
@@ -101,6 +103,11 @@ export function AdminLayout() {
             label: <Link to="/cod/invalid">无效订单</Link>,
           },
         ],
+      },
+      {
+        key: "/payments",
+        icon: <WalletOutlined />,
+        label: <Link to="/payments">收款记录</Link>,
       },
     ];
 

@@ -20,6 +20,9 @@ const ProductFormPage = lazy(() =>
 const OrdersPage = lazy(() =>
   import("./pages/OrdersPage").then((m) => ({ default: m.OrdersPage })),
 );
+const PaymentsPage = lazy(() =>
+  import("./pages/PaymentsPage").then((m) => ({ default: m.PaymentsPage })),
+);
 const OrderDetailPage = lazy(() =>
   import("./pages/OrderDetailPage").then((m) => ({
     default: m.OrderDetailPage,
@@ -79,6 +82,7 @@ export default function App() {
               element={<Navigate to="/cod/invalid" replace />}
             />
             <Route path="cod/:tab" element={<OrdersPage />} />
+            <Route path="payments" element={<PaymentsPage />} />
             <Route element={<RequireSuperAdmin />}>
               <Route path="employees" element={<EmployeesPage />} />
               <Route path="shippers" element={<ShippersPage />} />

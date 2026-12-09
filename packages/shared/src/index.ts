@@ -721,7 +721,7 @@ export interface Order {
   reviewed_by: string | null;
   reviewed_at: string | null;
   cod_amount: number | null;
-  /** 是否已标记付款；标记后导出「代收货款」按 0 输出 */
+  /** 是否已标记付款；标记后导出「代收货款」留空 */
   cod_paid: boolean;
   /** 标记付款时间；未标记为 null */
   cod_paid_at?: string | null;
@@ -1052,6 +1052,53 @@ export interface Paginated<T> {
   total: number;
   page: number;
   pageSize: number;
+}
+
+/** 银行 webhook 收款记录 */
+export interface PaymentRecord {
+  id: string;
+  source: string;
+  provider_transaction_id: string;
+  event_id: string | null;
+  event_name: string | null;
+  account_id: string | null;
+  reference: string | null;
+  amount: number;
+  currency: string;
+  provider_status: string | null;
+  provider_type: string | null;
+  payer_name: string | null;
+  payer_country_code: string | null;
+  provider_created_at: string | null;
+  settled_at: string | null;
+  order_id: string | null;
+  bound_order_no: string | null;
+  bound_at: string | null;
+  bound_by: string | null;
+  received_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 收款绑定弹窗里的待审核订单摘要 */
+export interface PendingPaymentOrder {
+  id: string;
+  order_no: string;
+  customer_name: string;
+  customer_phone: string | null;
+  total_amount: number;
+  cod_amount: number | null;
+  /** 代收金额优先，缺失时回退订单总额 */
+  amount: number;
+  /** 订单是否已标记付款 */
+  cod_paid: boolean;
+  /** 是否已绑定其他收款记录（此类订单不可再次绑定） */
+  payment_bound: boolean;
+  created_at: string;
+  currency: Pick<
+    Currency,
+    "id" | "code" | "name" | "name_zh" | "symbol" | "symbol_suffix"
+  > | null;
 }
 
 export interface CreateProductInput {

@@ -20,6 +20,7 @@ Cloudflare（Pages + Workers）+ Supabase（Auth / Postgres / Storage）+ React 
 - 管理员登录（Supabase Auth 邮箱密码）
 - 商品 CRUD、上下架、封面图上传
 - 订单列表筛选、详情、合法状态流转、备注
+- 银行到账 webhook 收款记录、绑定待审核 COD 订单并标记付款
 
 ## 本地启动
 
@@ -158,6 +159,10 @@ Pages 环境变量：
 | GET | `/api/orders/:id` | 订单详情 |
 | PATCH | `/api/orders/:id/status` | 状态流转 |
 | PATCH | `/api/orders/:id/remark` | 备注 |
+| GET | `/api/payments` | 收款记录列表（需登录） |
+| GET | `/api/payments/pending-orders` | 绑定弹窗待审核订单，30 条/页（需登录） |
+| POST | `/api/payments/:id/bind` | 收款绑定待审核 COD 订单并标记付款（需登录） |
+| POST | `/api/webhooks/bank/:token` | 银行到账 webhook（公开，路径 token 校验） |
 
 公开查单接口文档见 [`workers/api/docs/public-order-lookup.md`](workers/api/docs/public-order-lookup.md)（Word：`workers/api/docs/ShopAD-Order-Lookup-API.docx`）。
 

@@ -8,6 +8,11 @@ SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
 # Optional (legacy HS256 verify); not required when using auth.getUser
 SUPABASE_JWT_SECRET=
 
+# 银行 webhook 路径 token（生产用 wrangler secret put BANK_WEBHOOK_SECRET）
+BANK_WEBHOOK_SECRET=
+# 只允许该 global_account_id 的到账写入 payment_records
+BANK_GLOBAL_ACCOUNT_ID=d4976dd3-9150-4318-9bcd-90a0d9744b0e
+
 # Optional Upstash Redis（Free 测试即可）。关掉：REDIS_ENABLED=false 或不填 URL/TOKEN
 # REDIS_ENABLED 也可在 wrangler.toml [vars] 里设；这里覆盖本地
 REDIS_ENABLED=false

@@ -2500,7 +2500,8 @@ ordersRoutes.post("/logistics-export", async (c) => {
       sku_quantity: formatSkuQuantityWithGifts(row, giftLookup(productId)),
       remark: asText(row.remark),
       order_no: asText(row.order_no),
-      cod_amount: codPaid ? 0 : codAmount === "" ? totalAmount : codAmount,
+      // 已标记付款：代收货款留空（勿写 0）
+      cod_amount: codPaid ? "" : codAmount === "" ? totalAmount : codAmount,
     };
   });
 
@@ -2644,8 +2645,9 @@ ordersRoutes.post("/full-export", async (c) => {
       quantity: orderPurchaseQty(row),
       package_count: asNumberOrEmpty(row.package_count),
       total_amount: asNumberOrEmpty(row.total_amount),
+      // 已标记付款：代收货款留空（勿写 0）
       cod_amount:
-        row.cod_paid === true ? 0 : asNumberOrEmpty(row.cod_amount),
+        row.cod_paid === true ? "" : asNumberOrEmpty(row.cod_amount),
       shipping_fee: asNumberOrEmpty(row.shipping_fee),
       shipping_amount: asNumberOrEmpty(row.shipping_amount ?? row.shipping_fee),
       other_fee: asNumberOrEmpty(row.other_fee),
@@ -3672,7 +3674,7 @@ ordersRoutes.post("/batch-review", async (c) => {
 
 /**
  * 批量标记付款：只写入付款标记，不改订单状态、订单金额或代收货款原值。
- * 导出时由各导出接口把已标记订单的「代收货款」映射为 0。
+ * 导出时由各导出接口把已标记订单的「代收货款」留空。
  */
 ordersRoutes.post("/batch-mark-paid", async (c) => {
   const body = (await c.req.json()) as { ids?: unknown };
@@ -3743,7 +3745,7 @@ ordersRoutes.post("/batch-mark-paid", async (c) => {
           actor,
           fromValue: "未付款",
           toValue: "已付款",
-          remark: "标记付款；导出「代收货款」按 0 输出",
+          remark: "标记付款；导出「代收货款」留空",
         });
       }
       await writeAuditLogs(supabase, auditEntries);

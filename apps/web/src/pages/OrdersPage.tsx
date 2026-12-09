@@ -943,7 +943,7 @@ export function OrdersPage() {
     }
     Modal.confirm({
       title: "标记付款",
-      content: `确认将选中的 ${selectedRowKeys.length} 笔订单标记为已付款？标记后导出的 Excel「代收货款」为 0；未标记订单保持原金额。`,
+      content: `确认将选中的 ${selectedRowKeys.length} 笔订单标记为已付款？标记后导出的 Excel「代收货款」留空；未标记订单保持原金额。`,
       okText: "标记付款",
       cancelText: "取消",
       onOk: async () => {

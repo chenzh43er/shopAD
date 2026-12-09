@@ -504,7 +504,7 @@ export function OrderDetailPage() {
         </Descriptions.Item>
         <Descriptions.Item label="付款标记">
           {order.cod_paid ? (
-            <Tag color="green">已付款（导出代收货款为 0）</Tag>
+            <Tag color="green">已付款（导出代收货款留空）</Tag>
           ) : (
             <Tag>未付款</Tag>
           )}

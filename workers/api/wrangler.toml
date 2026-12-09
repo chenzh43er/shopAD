@@ -5,6 +5,8 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 CORS_ORIGINS = "http://localhost:5173,http://localhost:5174,https://shopad.pages.dev,https://acomedia.work,https://www.acomedia.work"
+# 只允许该银行 global_account_id 的到账写入 payment_records
+BANK_GLOBAL_ACCOUNT_ID = "d4976dd3-9150-4318-9bcd-90a0d9744b0e"
 # Redis 可选：默认关闭。本地/生产要启用时设为 "true"，并配置 UPSTASH_*
 REDIS_ENABLED = "false"
 # 后台改商品后通知落地页失效 ISR（密钥用 wrangler secret put STOREFRONT_REVALIDATE_SECRET）
@@ -15,6 +17,8 @@ STOREFRONT_REVALIDATE_URLS = "https://www.nusasnack.shop"
 # SUPABASE_ANON_KEY          (publishable key sb_publishable_...)
 # SUPABASE_SERVICE_ROLE_KEY  (secret key sb_secret_...)
 # SUPABASE_JWT_SECRET        (optional)
+# BANK_WEBHOOK_SECRET        (银行 webhook 路径 token；必配)
+# BANK_GLOBAL_ACCOUNT_ID     (只允许入账的 global_account_id；必配)
 # UPSTASH_REDIS_REST_URL     (optional; Upstash console)
 # UPSTASH_REDIS_REST_TOKEN   (optional)
 # STOREFRONT_REVALIDATE_SECRET  (须与落地页 REVALIDATE_SECRET 一致)

@@ -6,7 +6,9 @@ import { productsRoutes } from "./routes/products";
 import { packagesRoutes } from "./routes/packages";
 import { giftsRoutes } from "./routes/gifts";
 import { ordersRoutes } from "./routes/orders";
+import { paymentsRoutes } from "./routes/payments";
 import { registerPublicOrderRoutes } from "./routes/publicOrders";
+import { webhookRoutes } from "./routes/webhooks";
 import { uploadsRoutes } from "./routes/uploads";
 import { shippersRoutes } from "./routes/shippers";
 import { addressLibrariesRoutes } from "./routes/addressLibraries";
@@ -72,6 +74,9 @@ app.get("/api/health", (c) =>
 // 公开查单：无需员工 Token（须挂在鉴权 /api 之前）
 registerPublicOrderRoutes(app);
 
+// 银行 webhook：公开入口，使用 URL token 校验（须挂在鉴权 /api 之前）
+app.route("/api/webhooks", webhookRoutes);
+
 const api = new Hono<{ Bindings: Env; Variables: Variables }>();
 api.use("*", requireStaff);
 api.route("/me", meRoutes);
@@ -80,6 +85,7 @@ api.route("/products", packagesRoutes);
 api.route("/products", giftsRoutes);
 api.route("/products", productsRoutes);
 api.route("/orders", ordersRoutes);
+api.route("/payments", paymentsRoutes);
 api.route("/shippers", shippersRoutes);
 api.route("/address-libraries", addressLibrariesRoutes);
 api.route("/currencies", currenciesRoutes);
