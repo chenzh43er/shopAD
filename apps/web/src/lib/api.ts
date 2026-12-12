@@ -34,9 +34,9 @@ async function getAccessToken(): Promise<string | null> {
 
 export async function apiFetch<T>(
   path: string,
-  init: RequestInit & { accessToken?: string } = {},
+  init: RequestInit & { accessToken?: string; timeoutMs?: number } = {},
 ): Promise<T> {
-  const { accessToken, ...requestInit } = init;
+  const { accessToken, timeoutMs, ...requestInit } = init;
   const token = accessToken ?? (await getAccessToken());
   if (accessToken) {
     cachedAccessToken = accessToken;
@@ -55,13 +55,32 @@ export async function apiFetch<T>(
     headers.set("Content-Type", "application/json");
   }
 
+  // 防止 API 假死时页面无限转圈：默认 20s，上传（FormData）放宽到 120s。
+  const effectiveTimeoutMs =
+    timeoutMs ?? (requestInit.body instanceof FormData ? 120_000 : 20_000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
+  const externalSignal = requestInit.signal;
+  const forwardAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", forwardAbort, { once: true });
+  }
+
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...requestInit,
       headers,
+      signal: controller.signal,
     });
   } catch (e) {
+    if (controller.signal.aborted && !externalSignal?.aborted) {
+      throw new ApiError(
+        `请求超时（${Math.round(effectiveTimeoutMs / 1000)}s）：${path} 无响应。请检查本地 API（wrangler dev :8788）是否存活。`,
+        0,
+      );
+    }
     // fetch 本身抛错（DNS/拒绝连接/CORS/离线）：Firefox 报 "NetworkError when attempting to fetch resource"
     if (isNetworkError(e)) {
       throw new ApiError(
@@ -72,6 +91,9 @@ export async function apiFetch<T>(
       );
     }
     throw e;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", forwardAbort);
   }
 
   const contentType = res.headers.get("content-type") ?? "";
