@@ -4,9 +4,9 @@ import {
   Button,
   Input,
   Modal,
-  Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
   message,
@@ -329,20 +329,21 @@ export function PaymentsPage() {
         银行到账 webhook 自动写入。绑定后订单标记为已付款，财务 / 物流导出的「代收货款」留空；仅可绑定待审核 COD 订单。
       </p>
 
+      <Tabs
+        activeKey={status}
+        onChange={(key) => {
+          setStatus(key as PaymentStatusFilter);
+          setPage(1);
+        }}
+        items={[
+          { key: "all", label: "全部收款" },
+          { key: "unbound", label: "待绑定" },
+          { key: "bound", label: "已绑定" },
+        ]}
+        style={{ marginBottom: 4 }}
+      />
+
       <Space wrap style={{ marginBottom: 14 }}>
-        <Select<PaymentStatusFilter>
-          value={status}
-          style={{ width: 140 }}
-          onChange={(value) => {
-            setStatus(value);
-            setPage(1);
-          }}
-          options={[
-            { value: "all", label: "全部收款" },
-            { value: "unbound", label: "待绑定" },
-            { value: "bound", label: "已绑定" },
-          ]}
-        />
         <Input
           value={keywordDraft}
           onChange={(e) => setKeywordDraft(e.target.value)}
