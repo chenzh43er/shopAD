@@ -153,10 +153,85 @@ export function scheduleStorefrontRevalidate(
   }
 }
 
+/**
+ * 域名 / pixel 变更：保存响应前等失效跑完，避免「后台已改、落地页还要等 ISR」。
+ * 失败不阻断保存（仍返回成功），但会尽量打完双域名。
+ */
+export async function awaitStorefrontRevalidate(
+  c: {
+    env: Env;
+    executionCtx?: { waitUntil: (promise: Promise<unknown>) => void };
+  },
+  opts: {
+    linkSuffixes: Array<string | null | undefined>;
+    hosts?: Array<string | null | undefined>;
+  },
+): Promise<void> {
+  const task = notifyStorefrontRevalidate(c.env, opts);
+  if (c.executionCtx?.waitUntil) {
+    c.executionCtx.waitUntil(task);
+  }
+  try {
+    await Promise.race([
+      task,
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  } catch {
+    // 失效失败不回滚商品保存
+  }
+}
+
 export function hostFromProductDomain(
   domain: unknown,
 ): string | null {
   if (!domain || typeof domain !== "object") return null;
   const host = (domain as { host?: unknown }).host;
   return typeof host === "string" && host.trim() ? host.trim() : null;
+}
+
+type DomainsLookup = {
+  from: (table: "domains") => {
+    select: (columns: string) => {
+      in: (
+        column: string,
+        values: string[],
+      ) => PromiseLike<{
+        data: Array<{ host?: string | null }> | null;
+        error: { message: string } | null;
+      }>;
+    };
+  };
+};
+
+/**
+ * 按 domain_id 查 host。换域名时须同时刷旧站 + 新站，否则新域名 ISR 会继续吐旧 pixel。
+ */
+export async function resolveDomainHosts(
+  supabase: DomainsLookup,
+  domainIds: Array<string | null | undefined>,
+): Promise<string[]> {
+  const ids = [
+    ...new Set(
+      domainIds
+        .map((id) => (typeof id === "string" ? id.trim() : ""))
+        .filter(Boolean),
+    ),
+  ];
+  if (ids.length === 0) return [];
+  const { data, error } = await supabase
+    .from("domains")
+    .select("host")
+    .in("id", ids);
+  if (error || !data) return [];
+  return [
+    ...new Set(
+      data
+        .map((row) =>
+          typeof row.host === "string" && row.host.trim()
+            ? row.host.trim()
+            : "",
+        )
+        .filter(Boolean),
+    ),
+  ];
 }

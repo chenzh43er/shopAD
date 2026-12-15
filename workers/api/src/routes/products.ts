@@ -38,7 +38,9 @@ import {
   upsertProductLocale,
 } from "../lib/productLocales";
 import {
+  awaitStorefrontRevalidate,
   hostFromProductDomain,
+  resolveDomainHosts,
   scheduleStorefrontRevalidate,
 } from "../lib/storefrontRevalidate";
 import {
@@ -651,10 +653,20 @@ productsRoutes.put("/:id/locales/:locale", async (c) => {
     .select("link_suffix, domain:domains!products_domain_id_fkey(host)")
     .eq("id", id)
     .maybeSingle();
-  scheduleStorefrontRevalidate(c, {
+  const localeRevalidate = {
     linkSuffixes: [productMeta?.link_suffix as string | null],
     hosts: [hostFromProductDomain(productMeta?.domain)],
-  });
+  };
+  const localeTrackingChanged =
+    body.facebook_pixel_id !== undefined ||
+    body.google_conversion_id !== undefined ||
+    body.google_label !== undefined ||
+    body.kwai_pixel_id !== undefined;
+  if (localeTrackingChanged) {
+    await awaitStorefrontRevalidate(c, localeRevalidate);
+  } else {
+    scheduleStorefrontRevalidate(c, localeRevalidate);
+  }
 
   return c.json(result.data);
 });
@@ -700,6 +712,17 @@ productsRoutes.post("/:id/locales/:locale/rename", async (c) => {
     .from("products")
     .update({ updated_by: actor.id, updated_at: new Date().toISOString() })
     .eq("id", id);
+
+  const { data: productMeta } = await supabase
+    .from("products")
+    .select("link_suffix, domain:domains!products_domain_id_fkey(host)")
+    .eq("id", id)
+    .maybeSingle();
+  scheduleStorefrontRevalidate(c, {
+    linkSuffixes: [productMeta?.link_suffix as string | null],
+    hosts: [hostFromProductDomain(productMeta?.domain)],
+  });
+
   return c.json(result.data);
 });
 
@@ -1831,13 +1854,31 @@ productsRoutes.put("/:id", async (c) => {
           : "保存商品（无字段差异）",
   });
 
-  scheduleStorefrontRevalidate(c, {
+  // 换域名时旧站 + 新站都要刷；只刷新域名会导致新站继续吐旧 pixel / 旧配置
+  const domainHosts = await resolveDomainHosts(supabase, [
+    before.domain_id as string | null,
+    data.domain_id as string | null,
+  ]);
+  const revalidateOpts = {
     linkSuffixes: [
       before?.link_suffix as string | null,
       data.link_suffix as string | null,
     ],
-    hosts: [hostFromProductDomain(data.domain)],
-  });
+    hosts: [...domainHosts, hostFromProductDomain(data.domain)],
+  };
+  // 域名 / 像素改动：保存前等失效，立刻对客生效；其它字段仍异步刷
+  const trackingFieldsChanged =
+    body.domain_id !== undefined ||
+    body.facebook_pixel_id !== undefined ||
+    body.google_conversion_id !== undefined ||
+    body.google_label !== undefined ||
+    body.kwai_pixel_id !== undefined ||
+    body.link_suffix !== undefined;
+  if (trackingFieldsChanged) {
+    await awaitStorefrontRevalidate(c, revalidateOpts);
+  } else {
+    scheduleStorefrontRevalidate(c, revalidateOpts);
+  }
 
   return c.json(await withProductExtras(supabase, data));
 });
@@ -1910,9 +1951,13 @@ productsRoutes.patch("/:id/status", async (c) => {
     remark: `状态: ${before.status ?? "—"} → ${body.status}`,
   });
 
+  const statusHosts = await resolveDomainHosts(supabase, [
+    before.domain_id as string | null,
+    data.domain_id as string | null,
+  ]);
   scheduleStorefrontRevalidate(c, {
     linkSuffixes: [data.link_suffix as string | null],
-    hosts: [hostFromProductDomain(data.domain)],
+    hosts: [...statusHosts, hostFromProductDomain(data.domain)],
   });
 
   return c.json(await withProductExtras(supabase, data));
