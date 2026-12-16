@@ -1,4 +1,7 @@
-import type { UpsertProductLocaleInput } from "@shopad/shared";
+import {
+  normalizeKwaiPixelIdInput,
+  type UpsertProductLocaleInput,
+} from "@shopad/shared";
 import type { createServiceClient } from "../lib/supabase";
 
 const MAX_GALLERY = 20;
@@ -239,6 +242,18 @@ export function buildLocaleUpsertRow(
     };
   }
 
+  let kwaiPixelId: string | null | undefined;
+  if (body.kwai_pixel_id !== undefined) {
+    const kwai = normalizeKwaiPixelIdInput(body.kwai_pixel_id);
+    if (kwai.invalid.length > 0) {
+      return {
+        ok: false,
+        error: `Kwai像素ID无效：${kwai.invalid.slice(0, 3).join("、")}（需为1-18位数字，多个用#分隔）`,
+      };
+    }
+    kwaiPixelId = kwai.value;
+  }
+
   return {
     ok: true,
     row: {
@@ -259,9 +274,7 @@ export function buildLocaleUpsertRow(
       ...(body.google_label !== undefined
         ? { google_label: body.google_label?.trim() || null }
         : {}),
-      ...(body.kwai_pixel_id !== undefined
-        ? { kwai_pixel_id: body.kwai_pixel_id?.trim() || null }
-        : {}),
+      ...(kwaiPixelId !== undefined ? { kwai_pixel_id: kwaiPixelId } : {}),
       ...(body.description !== undefined
         ? { description: body.description?.trim() || null }
         : {}),

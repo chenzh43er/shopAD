@@ -23,6 +23,7 @@ import {
 } from "@ant-design/icons";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
+  normalizeKwaiPixelIdInput,
   type AddressLibrary,
   type Currency,
   type Domain,
@@ -505,7 +506,7 @@ export function ProductFormPage() {
       facebook_pixel_id: values.facebook_pixel_id?.trim() || null,
       google_conversion_id: values.google_conversion_id?.trim() || null,
       google_label: values.google_label?.trim() || null,
-      kwai_pixel_id: values.kwai_pixel_id?.trim() || null,
+      kwai_pixel_id: normalizeKwaiPixelIdInput(values.kwai_pixel_id).value,
       extra_html: (values.extra_html ?? [])
         .map((item) => item?.trim() || "")
         .filter(Boolean)
@@ -714,7 +715,7 @@ export function ProductFormPage() {
           facebook_pixel_id: draft.facebook_pixel_id.trim() || null,
           google_conversion_id: draft.google_conversion_id.trim() || null,
           google_label: draft.google_label.trim() || null,
-          kwai_pixel_id: draft.kwai_pixel_id.trim() || null,
+          kwai_pixel_id: normalizeKwaiPixelIdInput(draft.kwai_pixel_id).value,
           description: draft.description.trim() || null,
           description_entries: draft.description_entries,
           cover_url: draft.cover_url,
@@ -1076,11 +1077,24 @@ export function ProductFormPage() {
           <Form.Item
             label="Kwai像素id"
             name="kwai_pixel_id"
-            extra="多个用 # 隔开"
+            extra="1-18位数字，多个用 # 隔开"
+            rules={[
+              {
+                validator: async (_, value: string | undefined) => {
+                  if (!value?.trim()) return;
+                  const { invalid } = normalizeKwaiPixelIdInput(value);
+                  if (invalid.length > 0) {
+                    throw new Error(
+                      `无效：${invalid.slice(0, 3).join("、")}（需为1-18位数字）`,
+                    );
+                  }
+                },
+              },
+            ]}
           >
             <Input
               maxLength={INPUT_LIMITS.mediumText}
-              placeholder="请输入，多个用#隔开"
+              placeholder="例如 563028887941689429，多个用#隔开"
             />
           </Form.Item>
         </Col>

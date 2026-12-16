@@ -16,6 +16,7 @@ import {
 import {
   isValidOverlayLocaleCode,
   localeDisplayLabel,
+  normalizeKwaiPixelIdInput,
   saPathPrefixForLocale,
   type ProductLocale,
   type UpsertProductLocaleInput,
@@ -439,6 +440,13 @@ export function ProductLocaleEditor({
   };
 
   const save = async () => {
+    const kwaiNorm = normalizeKwaiPixelIdInput(draft.kwai_pixel_id);
+    if (kwaiNorm.invalid.length > 0) {
+      message.error(
+        `Kwai像素ID无效：${kwaiNorm.invalid.slice(0, 3).join("、")}（需为1-18位数字）`,
+      );
+      return;
+    }
     setSaving(true);
     try {
       const payload: UpsertProductLocaleInput = {
@@ -448,7 +456,7 @@ export function ProductLocaleEditor({
         facebook_pixel_id: draft.facebook_pixel_id.trim() || null,
         google_conversion_id: draft.google_conversion_id.trim() || null,
         google_label: draft.google_label.trim() || null,
-        kwai_pixel_id: draft.kwai_pixel_id.trim() || null,
+        kwai_pixel_id: kwaiNorm.value,
         description: draft.description.trim() || null,
         description_entries: draft.description_entries
           .map((s) => s.trim())
@@ -521,13 +529,19 @@ export function ProductLocaleEditor({
 
         <Form.Item
           label="Kwai像素id"
-          extra="多个用 # 隔开；留空则跟随默认"
+          extra="1-18位数字，多个用 # 隔开；留空则跟随默认"
         >
           <Input
             maxLength={INPUT_LIMITS.mediumText}
             value={draft.kwai_pixel_id}
             onChange={(e) => patch({ kwai_pixel_id: e.target.value })}
             placeholder="该语言像素ID，多个用#隔开"
+            status={
+              draft.kwai_pixel_id.trim() &&
+              normalizeKwaiPixelIdInput(draft.kwai_pixel_id).invalid.length > 0
+                ? "error"
+                : undefined
+            }
           />
         </Form.Item>
 

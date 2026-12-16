@@ -5,7 +5,11 @@ import type {
   UpdateProductInput,
   UpsertProductLocaleInput,
 } from "@shopad/shared";
-import { PRODUCT_STATUSES, normalizeUserRole } from "@shopad/shared";
+import {
+  PRODUCT_STATUSES,
+  normalizeKwaiPixelIdInput,
+  normalizeUserRole,
+} from "@shopad/shared";
 import {
   attachActors,
   attachActorsOne,
@@ -1429,6 +1433,16 @@ productsRoutes.post("/", async (c) => {
   }
   const ownerIds = ownerResolved.ownerIds ?? [actor.id];
 
+  const kwaiPixel = normalizeKwaiPixelIdInput(body.kwai_pixel_id);
+  if (kwaiPixel.invalid.length > 0) {
+    return c.json(
+      {
+        error: `Kwai像素ID无效：${kwaiPixel.invalid.slice(0, 3).join("、")}（需为1-18位数字，多个用#分隔）`,
+      },
+      400,
+    );
+  }
+
   const insertRow = {
     name: status === "draft" ? linkSuffix || name : name,
     description: body.description ?? null,
@@ -1442,7 +1456,7 @@ productsRoutes.post("/", async (c) => {
     facebook_pixel_id: body.facebook_pixel_id?.trim() || null,
     google_conversion_id: body.google_conversion_id?.trim() || null,
     google_label: body.google_label?.trim() || null,
-    kwai_pixel_id: body.kwai_pixel_id?.trim() || null,
+    kwai_pixel_id: kwaiPixel.value,
     extra_html: extraHtml as string[] | string,
     description_entries: descriptionEntries,
     sku_code: body.sku_code?.trim() || null,
@@ -1595,7 +1609,16 @@ productsRoutes.put("/:id", async (c) => {
     patch.google_label = body.google_label?.trim() || null;
   }
   if (body.kwai_pixel_id !== undefined) {
-    patch.kwai_pixel_id = body.kwai_pixel_id?.trim() || null;
+    const kwaiPixel = normalizeKwaiPixelIdInput(body.kwai_pixel_id);
+    if (kwaiPixel.invalid.length > 0) {
+      return c.json(
+        {
+          error: `Kwai像素ID无效：${kwaiPixel.invalid.slice(0, 3).join("、")}（需为1-18位数字，多个用#分隔）`,
+        },
+        400,
+      );
+    }
+    patch.kwai_pixel_id = kwaiPixel.value;
   }
   if (body.extra_html !== undefined) {
     const normalized = normalizeExtraHtml(body.extra_html);

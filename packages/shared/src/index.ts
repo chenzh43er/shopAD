@@ -1295,3 +1295,62 @@ export interface UpdateOrderInput {
    */
   gift_snapshot?: OrderGiftSnapshot[] | null;
 }
+
+/** Kwai SDK events.js: sdkid must match /^[0-9]{1,18}$/ or pixel context won't attach */
+export const KWAI_PIXEL_ID_RE = /^[0-9]{1,18}$/;
+
+/**
+ * Parse and validate Kwai pixel IDs.
+ * Separators: # / fullwidth # / , / fullwidth comma / ; / newline.
+ * Strips spaces/dashes; can extract from kwaiq.load(...) or sdkid= snippets.
+ */
+export function parseKwaiPixelIds(raw?: string | null): string[] {
+  if (!raw) return [];
+  const chunks = raw
+    .split(/[#\uFF03,\uFF0C;\n\r]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const chunk of chunks) {
+    let id = "";
+    const loadMatch = chunk.match(/kwaiq\.load\(\s*['"]?(\d{1,18})['"]?\s*\)/i);
+    const sdkMatch = chunk.match(/sdkid=(\d{1,18})/i);
+    if (loadMatch?.[1]) id = loadMatch[1];
+    else if (sdkMatch?.[1]) id = sdkMatch[1];
+    else {
+      const digits = chunk.replace(/[\s-]/g, "");
+      if (KWAI_PIXEL_ID_RE.test(digits)) id = digits;
+    }
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/** Normalize for storage: join valid IDs with #; null if none. invalid = dropped chunks */
+export function normalizeKwaiPixelIdInput(raw?: string | null): {
+  value: string | null;
+  invalid: string[];
+} {
+  if (raw == null) return { value: null, invalid: [] };
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null, invalid: [] };
+  const ids = parseKwaiPixelIds(trimmed);
+  const chunks = trimmed
+    .split(/[#\uFF03,\uFF0C;\n\r]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const invalid = chunks.filter((chunk) => {
+    const loadMatch = chunk.match(/kwaiq\.load\(\s*['"]?(\d{1,18})['"]?\s*\)/i);
+    const sdkMatch = chunk.match(/sdkid=(\d{1,18})/i);
+    if (loadMatch?.[1] || sdkMatch?.[1]) return false;
+    const digits = chunk.replace(/[\s-]/g, "");
+    return !KWAI_PIXEL_ID_RE.test(digits);
+  });
+  return {
+    value: ids.length > 0 ? ids.join("#") : null,
+    invalid,
+  };
+}
