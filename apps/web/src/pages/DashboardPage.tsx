@@ -25,6 +25,7 @@ import {
   StopOutlined,
   TeamOutlined,
   TruckOutlined,
+  WalletOutlined,
 } from "@ant-design/icons";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
@@ -124,6 +125,14 @@ const MODULES: ModuleCard[] = [
     superAdminOnly: false,
   },
   {
+    title: "收款记录",
+    desc: "银行到账 webhook 自动入库；按日期 / 待绑定 / 已绑定筛选，支持关键词与备注；可将未绑定收款绑定到待审核且未收款的 COD 订单，绑定后标记付款（状态仍待审核），物流/财务导出的「代收货款」留空。",
+    to: "/payments",
+    linkLabel: "进入收款记录",
+    icon: <WalletOutlined />,
+    tags: ["Webhook", "绑定订单", "备注", "导出"],
+  },
+  {
     title: "员工管理",
     desc: "创建员工账号、分配地区权限与角色、启用/停用、重置密码；超级管理员可删除账号。",
     to: "/employees",
@@ -187,11 +196,12 @@ export function DashboardPage() {
           </Title>
           <Paragraph type="secondary" style={{ marginBottom: 12, maxWidth: 720 }}>
             ShopAD 是面向货到付款（COD）的多地区商品与订单履约后台。主流程为：按地区配置商品与落地页
-            （路径 /{"{地区}"}/{"{后缀}"}，可再加语言覆盖）→ 审核 → 确认 → 发货 → 签收或拒收。待审核至待发货阶段可转无效；除待审核外，各状态支持「恢复上一步」。另提供物流/财务导出、自定义列订单导出及批量查询。员工仅能操作已分配地区的数据。
+            （路径 /{"{地区}"}/{"{后缀}"}，可再加语言覆盖）→ 审核 → 确认 → 发货 → 签收或拒收。待审核至待发货阶段可转无效；除待审核外，各状态支持「恢复上一步」。银行到账可经 webhook 写入收款记录，并绑定待审核 COD 订单标记付款。另提供物流/财务导出、收款导出、自定义列订单导出及批量查询。员工仅能操作已分配地区的数据。
           </Paragraph>
           <Space wrap size={[8, 8]}>
             <Tag color="processing">仅处理 COD 订单</Tag>
             <Tag color="cyan">多地区 / 多语言</Tag>
+            <Tag color="green">银行收款绑定</Tag>
             <Tag color={isSuperAdmin ? "gold" : "blue"}>
               {isSuperAdmin ? "超级管理员" : "员工"}
             </Tag>
@@ -290,7 +300,7 @@ export function DashboardPage() {
       </Title>
       <Collapse
         className="overview-guide"
-        defaultActiveKey={["cod", "product"]}
+        defaultActiveKey={["cod", "product", "payments"]}
         items={[
           {
             key: "cod",
@@ -315,7 +325,9 @@ export function DashboardPage() {
                         <Paragraph type="secondary" style={{ marginBottom: 0 }}>
                           打开{" "}
                           <Link to="/cod/pending_review">待审核</Link>
-                          ，进入订单详情核对收件信息。可通过审核进入待确认；也可「批量通过」「批量填写备注」或「批量转无效订单」（需填写拒绝理由）。详情页支持「编辑订单」修改收件与商品信息。
+                          ，进入订单详情核对收件信息。可通过审核进入待确认；也可「批量通过」「批量填写备注」或「批量转无效订单」（需填写拒绝理由）。详情页支持「编辑订单」修改收件与商品信息。若客户已提前转账，可在{" "}
+                          <Link to="/payments">收款记录</Link>{" "}
+                          将到账绑定到该订单（标记付款，状态仍保持待审核）。
                         </Paragraph>
                       </>
                     ),
@@ -420,8 +432,42 @@ export function DashboardPage() {
             ),
           },
           {
+            key: "payments",
+            label: "银行收款与订单绑定",
+            children: (
+              <ol className="overview-ol">
+                <li>
+                  银行到账事件经 webhook 自动写入{" "}
+                  <Link to="/payments">收款记录</Link>
+                  （幂等去重，重复推送不会重复入账）。仅目标收款账户的
+                  SETTLED 到账会入库。
+                </li>
+                <li>
+                  列表可按收款时间筛选，用 Tab 切换「全部 / 待绑定 /
+                  已绑定」，并支持关键词搜索；每笔收款可添加或修改备注（最长
+                  500 字）。
+                </li>
+                <li>
+                  对「待绑定」收款点击「绑定订单」：弹窗仅列出{" "}
+                  <Text code>cod_paid = false</Text>{" "}
+                  的待审核 COD 订单（每页 30
+                  条），可按金额精确、订单号精确、姓名模糊查询。
+                </li>
+                <li>
+                  绑定成功后订单写 <Text code>cod_paid = true</Text>
+                  ，但状态仍保持待审核，需继续走审核 → 确认 →
+                  发货。同一笔收款、同一笔订单均只能绑定一次。
+                </li>
+                <li>
+                  已绑定订单在物流 / 财务导出中「代收货款」留空。可用「导出收款」按当前日期筛选导出全部、待绑定或已绑定记录为
+                  Excel。
+                </li>
+              </ol>
+            ),
+          },
+          {
             key: "export",
-            label: "物流与财务导出",
+            label: "物流、财务与收款导出",
             children: (
               <ol className="overview-ol">
                 <li>
@@ -432,12 +478,18 @@ export function DashboardPage() {
                 <li>
                   <Text strong>物流 Excel</Text>
                   ：在「待确认」「已发货」或「已签收」使用「导出物流 Excel」，对齐极兔模板；第
-                  1 列为系统订单号，第 2 列为物流运单号。
+                  1 列为系统订单号，第 2 列为物流运单号。已绑定收款的订单「代收货款」留空。
                 </li>
                 <li>
                   <Text strong>财务 Excel</Text>
                   ：各 COD 订单 Tab 均可使用「导出财务 Excel」，按当前 Tab
-                  状态与列表筛选条件导出（含订单号、物流号、商品、金额、归属、数量等），可再按商品收窄。
+                  状态与列表筛选条件导出（含订单号、物流号、商品、金额、归属、数量等），可再按商品收窄；已绑定收款的订单同样留空「代收货款」。
+                </li>
+                <li>
+                  <Text strong>收款 Excel</Text>
+                  ：在 <Link to="/payments">收款记录</Link>{" "}
+                  使用「导出收款」，按当前日期筛选导出全部 / 待绑定 /
+                  已绑定记录。
                 </li>
                 <li>若提示达到导出上限，请缩小时间范围或筛选条件后重试。</li>
               </ol>
@@ -489,7 +541,7 @@ export function DashboardPage() {
                 <li>
                   <Text strong>员工</Text>
                   ：可管理已分配地区内的商品与 COD
-                  订单全流程（审核、确认、发货、签收、转无效/恢复上一步、导出）；商品所属人锁定为本人，不可改他人。
+                  订单全流程（审核、确认、发货、签收、转无效/恢复上一步、导出），以及收款记录的查看、备注、绑定与导出；商品所属人锁定为本人，不可改他人。
                 </li>
                 <li>
                   <Text strong>超级管理员</Text>
