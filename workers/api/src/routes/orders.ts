@@ -12,9 +12,9 @@ import {
   REVIEW_STATUS_LABELS,
   REVIEW_STATUSES,
   type CodOrderStatsResponse,
-  type CodStatsDayCompare,
-  type CodStatsDaySnapshot,
   type CodStatsGranularity,
+  type CodStatsPeriodCompare,
+  type CodStatsPeriodSnapshot,
   type CodStatsSeriesPoint,
   type OrderStatus,
   type PaymentType,
@@ -1956,9 +1956,13 @@ function asMoney(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function emptyDaySnapshot(date: string): CodStatsDaySnapshot {
+function emptyPeriodSnapshot(
+  key: string,
+  label: string,
+): CodStatsPeriodSnapshot {
   return {
-    date,
+    key,
+    label,
     order_count: 0,
     sales_amount: 0,
     invalid_count: 0,
@@ -1971,46 +1975,141 @@ function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-/** (current - previous) / previous * 100；昨日为 0 时今日>0 返回 null */
+/** (current - previous) / previous * 100；上一为 0 时当前>0 返回 null */
 function changePct(current: number, previous: number): number | null {
   if (previous === 0) return current === 0 ? 0 : null;
   return Math.round(((current - previous) / previous) * 1000) / 10;
 }
 
-function buildDayCompare(
-  today: CodStatsDaySnapshot,
-  yesterday: CodStatsDaySnapshot,
-): CodStatsDayCompare {
-  const todaySnap: CodStatsDaySnapshot = {
-    ...today,
-    sales_amount: roundMoney(today.sales_amount),
-    refused_amount: roundMoney(today.refused_amount),
-  };
-  const yesterdaySnap: CodStatsDaySnapshot = {
-    ...yesterday,
-    sales_amount: roundMoney(yesterday.sales_amount),
-    refused_amount: roundMoney(yesterday.refused_amount),
-  };
+function finalizePeriodSnapshot(
+  snap: CodStatsPeriodSnapshot,
+): CodStatsPeriodSnapshot {
   return {
-    today: todaySnap,
-    yesterday: yesterdaySnap,
-    order_count_delta: todaySnap.order_count - yesterdaySnap.order_count,
-    order_count_change_pct: changePct(
-      todaySnap.order_count,
-      yesterdaySnap.order_count,
-    ),
-    sales_amount_delta: roundMoney(
-      todaySnap.sales_amount - yesterdaySnap.sales_amount,
-    ),
-    sales_amount_change_pct: changePct(
-      todaySnap.sales_amount,
-      yesterdaySnap.sales_amount,
-    ),
-    invalid_count_delta: todaySnap.invalid_count - yesterdaySnap.invalid_count,
-    refused_amount_delta: roundMoney(
-      todaySnap.refused_amount - yesterdaySnap.refused_amount,
-    ),
-    refused_count_delta: todaySnap.refused_count - yesterdaySnap.refused_count,
+    ...snap,
+    sales_amount: roundMoney(snap.sales_amount),
+    refused_amount: roundMoney(snap.refused_amount),
+  };
+}
+
+function buildPeriodCompare(
+  kind: CodStatsGranularity,
+  currentTitle: string,
+  previousTitle: string,
+  current: CodStatsPeriodSnapshot,
+  previous: CodStatsPeriodSnapshot,
+): CodStatsPeriodCompare {
+  const cur = finalizePeriodSnapshot(current);
+  const prev = finalizePeriodSnapshot(previous);
+  return {
+    kind,
+    current_title: currentTitle,
+    previous_title: previousTitle,
+    current: cur,
+    previous: prev,
+    order_count_delta: cur.order_count - prev.order_count,
+    order_count_change_pct: changePct(cur.order_count, prev.order_count),
+    sales_amount_delta: roundMoney(cur.sales_amount - prev.sales_amount),
+    sales_amount_change_pct: changePct(cur.sales_amount, prev.sales_amount),
+    invalid_count_delta: cur.invalid_count - prev.invalid_count,
+    refused_amount_delta: roundMoney(cur.refused_amount - prev.refused_amount),
+    refused_count_delta: cur.refused_count - prev.refused_count,
+  };
+}
+
+type PeriodComparePlan = {
+  kind: CodStatsGranularity;
+  currentTitle: string;
+  previousTitle: string;
+  currentKey: string;
+  previousKey: string;
+  currentLabel: string;
+  previousLabel: string;
+  /** 扩展查询下界（含上一周期起点） */
+  extendFromIso: string;
+  /** 扩展查询上界（含当前周期终点） */
+  extendToIso: string;
+  matchKey: (createdMs: number, tzOffsetMinutes: number) => string;
+};
+
+function buildPeriodComparePlan(
+  granularity: CodStatsGranularity,
+  nowParts: LocalYmd,
+  tzOffsetMinutes: number,
+): PeriodComparePlan {
+  if (granularity === "day") {
+    const todayKey = formatYmd(nowParts);
+    const yesterdayParts = addLocalDays(nowParts, -1);
+    const yesterdayKey = formatYmd(yesterdayParts);
+    return {
+      kind: "day",
+      currentTitle: "今日",
+      previousTitle: "昨日",
+      currentKey: todayKey,
+      previousKey: yesterdayKey,
+      currentLabel: todayKey,
+      previousLabel: yesterdayKey,
+      extendFromIso: new Date(
+        ymdToUtcMs(yesterdayParts, tzOffsetMinutes),
+      ).toISOString(),
+      extendToIso: new Date(
+        ymdToUtcMs(addLocalDays(nowParts, 1), tzOffsetMinutes) - 1,
+      ).toISOString(),
+      matchKey: (createdMs, tz) => formatYmd(localYmdFromUtcMs(createdMs, tz)),
+    };
+  }
+
+  if (granularity === "week") {
+    const thisMonday = startOfLocalWeek(nowParts);
+    const lastMonday = addLocalDays(thisMonday, -7);
+    const thisSunday = addLocalDays(thisMonday, 6);
+    const lastSunday = addLocalDays(lastMonday, 6);
+    const currentKey = formatYmd(thisMonday);
+    const previousKey = formatYmd(lastMonday);
+    const fmtRange = (a: LocalYmd, b: LocalYmd) =>
+      `${pad2(a.m)}-${pad2(a.d)}~${pad2(b.m)}-${pad2(b.d)}`;
+    return {
+      kind: "week",
+      currentTitle: "本周",
+      previousTitle: "上周",
+      currentKey,
+      previousKey,
+      currentLabel: fmtRange(thisMonday, thisSunday),
+      previousLabel: fmtRange(lastMonday, lastSunday),
+      extendFromIso: new Date(
+        ymdToUtcMs(lastMonday, tzOffsetMinutes),
+      ).toISOString(),
+      extendToIso: new Date(
+        ymdToUtcMs(addLocalDays(thisSunday, 1), tzOffsetMinutes) - 1,
+      ).toISOString(),
+      matchKey: (createdMs, tz) =>
+        formatYmd(startOfLocalWeek(localYmdFromUtcMs(createdMs, tz))),
+    };
+  }
+
+  // month
+  const thisMonth = startOfLocalMonth(nowParts);
+  const lastMonth = addLocalMonths(thisMonth, -1);
+  const currentKey = `${thisMonth.y}-${pad2(thisMonth.m)}`;
+  const previousKey = `${lastMonth.y}-${pad2(lastMonth.m)}`;
+  const nextMonthStart = addLocalMonths(thisMonth, 1);
+  return {
+    kind: "month",
+    currentTitle: "本月",
+    previousTitle: "上月",
+    currentKey,
+    previousKey,
+    currentLabel: currentKey,
+    previousLabel: previousKey,
+    extendFromIso: new Date(
+      ymdToUtcMs(lastMonth, tzOffsetMinutes),
+    ).toISOString(),
+    extendToIso: new Date(
+      ymdToUtcMs(nextMonthStart, tzOffsetMinutes) - 1,
+    ).toISOString(),
+    matchKey: (createdMs, tz) => {
+      const p = localYmdFromUtcMs(createdMs, tz);
+      return `${p.y}-${pad2(p.m)}`;
+    },
   };
 }
 
@@ -2018,7 +2117,7 @@ function buildDayCompare(
  * COD 订单统计：按创建时间分桶折线数据 + 区间汇总。
  * 无效订单（cancelled）与拒绝签收（cod_refused）不计入订单数 / 销售额，
  * 但分别计入 invalid_count 与 refused_amount。
- * 按日时额外返回今日 vs 昨日对比。
+ * 额外返回当前周期 vs 上一周期对比（日/周/月）。
  */
 ordersRoutes.get("/cod-stats", async (c) => {
   const granularityRaw = c.req.query("granularity")?.trim() || "day";
@@ -2078,25 +2177,38 @@ ordersRoutes.get("/cod-stats", async (c) => {
   }
 
   const nowParts = localYmdFromUtcMs(Date.now(), tzOffsetMinutes);
-  const todayKey = formatYmd(nowParts);
-  const yesterdayKey = formatYmd(addLocalDays(nowParts, -1));
-  const needDayCompare = granularity === "day";
-  const todaySnap = emptyDaySnapshot(todayKey);
-  const yesterdaySnap = emptyDaySnapshot(yesterdayKey);
+  const periodPlan = buildPeriodComparePlan(
+    granularity,
+    nowParts,
+    tzOffsetMinutes,
+  );
+  const currentSnap = emptyPeriodSnapshot(
+    periodPlan.currentKey,
+    periodPlan.currentLabel,
+  );
+  const previousSnap = emptyPeriodSnapshot(
+    periodPlan.previousKey,
+    periodPlan.previousLabel,
+  );
 
-  // 按日：查询窗口覆盖今日+昨日，保证对比块有数；折线/汇总仍按用户筛选区间
+  // 查询窗口覆盖当前+上一周期，保证对比块有数；折线/汇总仍按用户筛选区间
   let queryFromIso = dateFromParsed.iso!;
   let queryToIso = dateToParsed.iso!;
-  if (needDayCompare) {
-    const yesterdayStartIso = new Date(
-      ymdToUtcMs(addLocalDays(nowParts, -1), tzOffsetMinutes),
-    ).toISOString();
-    const todayEndIso = new Date(
-      ymdToUtcMs(addLocalDays(nowParts, 1), tzOffsetMinutes) - 1,
-    ).toISOString();
-    if (yesterdayStartIso < queryFromIso) queryFromIso = yesterdayStartIso;
-    if (todayEndIso > queryToIso) queryToIso = todayEndIso;
+  if (periodPlan.extendFromIso < queryFromIso) {
+    queryFromIso = periodPlan.extendFromIso;
   }
+  if (periodPlan.extendToIso > queryToIso) {
+    queryToIso = periodPlan.extendToIso;
+  }
+
+  const buildCompare = () =>
+    buildPeriodCompare(
+      periodPlan.kind,
+      periodPlan.currentTitle,
+      periodPlan.previousTitle,
+      currentSnap,
+      previousSnap,
+    );
 
   const emptyResponse = (): CodOrderStatsResponse => ({
     granularity,
@@ -2115,9 +2227,7 @@ ordersRoutes.get("/cod-stats", async (c) => {
       granularity,
       tzOffsetMinutes,
     ),
-    ...(needDayCompare
-      ? { day_compare: buildDayCompare(todaySnap, yesterdaySnap) }
-      : {}),
+    period_compare: buildCompare(),
   });
 
   if (filterProductIds === "empty") {
@@ -2188,19 +2298,17 @@ ordersRoutes.get("/cod-stats", async (c) => {
       const createdMs = new Date(row.created_at).getTime();
       const inSelectedRange =
         createdMs >= rangeFromMs && createdMs <= rangeToMs;
-      const dayKey = formatYmd(
-        localYmdFromUtcMs(createdMs, tzOffsetMinutes),
-      );
-      const dayTarget =
-        needDayCompare && dayKey === todayKey
-          ? todaySnap
-          : needDayCompare && dayKey === yesterdayKey
-            ? yesterdaySnap
+      const periodKey = periodPlan.matchKey(createdMs, tzOffsetMinutes);
+      const periodTarget =
+        periodKey === periodPlan.currentKey
+          ? currentSnap
+          : periodKey === periodPlan.previousKey
+            ? previousSnap
             : null;
 
       if (status === "cancelled") {
         if (inSelectedRange) invalidCount += 1;
-        if (dayTarget) dayTarget.invalid_count += 1;
+        if (periodTarget) periodTarget.invalid_count += 1;
         continue;
       }
       if (status === "cod_refused") {
@@ -2208,9 +2316,9 @@ ordersRoutes.get("/cod-stats", async (c) => {
           refusedCount += 1;
           refusedAmount += amount;
         }
-        if (dayTarget) {
-          dayTarget.refused_count += 1;
-          dayTarget.refused_amount += amount;
+        if (periodTarget) {
+          periodTarget.refused_count += 1;
+          periodTarget.refused_amount += amount;
         }
         continue;
       }
@@ -2229,9 +2337,9 @@ ordersRoutes.get("/cod-stats", async (c) => {
           point.sales_amount += amount;
         }
       }
-      if (dayTarget) {
-        dayTarget.order_count += 1;
-        dayTarget.sales_amount += amount;
+      if (periodTarget) {
+        periodTarget.order_count += 1;
+        periodTarget.sales_amount += amount;
       }
     }
 
@@ -2254,9 +2362,7 @@ ordersRoutes.get("/cod-stats", async (c) => {
       ...p,
       sales_amount: roundMoney(p.sales_amount),
     })),
-    ...(needDayCompare
-      ? { day_compare: buildDayCompare(todaySnap, yesterdaySnap) }
-      : {}),
+    period_compare: buildCompare(),
   };
   return c.json(response);
 });

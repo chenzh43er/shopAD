@@ -1093,10 +1093,12 @@ export interface CodStatsSummary {
   refused_amount: number;
 }
 
-/** 按日视图：单日快照（今日 / 昨日） */
-export interface CodStatsDaySnapshot {
-  /** 本地日期 YYYY-MM-DD */
-  date: string;
+/** 周期快照（今日/本周/本月 或 昨日/上周/上月） */
+export interface CodStatsPeriodSnapshot {
+  /** 分桶键：日 YYYY-MM-DD / 周周一 YYYY-MM-DD / 月 YYYY-MM */
+  key: string;
+  /** 展示标签 */
+  label: string;
   order_count: number;
   sales_amount: number;
   invalid_count: number;
@@ -1104,15 +1106,24 @@ export interface CodStatsDaySnapshot {
   refused_amount: number;
 }
 
-/** 按日视图：今日相对昨日对比（仅 granularity=day 返回） */
-export interface CodStatsDayCompare {
-  today: CodStatsDaySnapshot;
-  yesterday: CodStatsDaySnapshot;
-  /** 订单数差值：今日 − 昨日 */
+/**
+ * 当前周期相对上一周期对比：
+ * - day：今日 vs 昨日
+ * - week：本周 vs 上周
+ * - month：本月 vs 上月
+ */
+export interface CodStatsPeriodCompare {
+  kind: CodStatsGranularity;
+  /** 当前周期标题：今日 / 本周 / 本月 */
+  current_title: string;
+  /** 上一周期对照文案：昨日 / 上周 / 上月 */
+  previous_title: string;
+  current: CodStatsPeriodSnapshot;
+  previous: CodStatsPeriodSnapshot;
   order_count_delta: number;
   /**
-   * 订单数环比百分比；(今日−昨日)/昨日×100。
-   * 昨日为 0 且今日>0 时为 null（表示新增，无法算百分比）。
+   * 订单数环比百分比；(当前−上一)/上一×100。
+   * 上一为 0 且当前>0 时为 null（表示新增，无法算百分比）。
    */
   order_count_change_pct: number | null;
   sales_amount_delta: number;
@@ -1129,8 +1140,8 @@ export interface CodOrderStatsResponse {
   date_to: string;
   summary: CodStatsSummary;
   series: CodStatsSeriesPoint[];
-  /** 仅按日返回：今日数据与较昨日对比 */
-  day_compare?: CodStatsDayCompare;
+  /** 当前周期 vs 上一周期（日/周/月均返回） */
+  period_compare?: CodStatsPeriodCompare;
 }
 
 /** 银行 webhook 收款记录 */

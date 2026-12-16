@@ -23,8 +23,8 @@ import dayjs from "dayjs";
 import type {
   AddressLibrary,
   CodOrderStatsResponse,
-  CodStatsDayCompare,
   CodStatsGranularity,
+  CodStatsPeriodCompare,
 } from "@shopad/shared";
 import { CodStatsLineChart } from "../components/CodStatsLineChart";
 import { apiFetch } from "../lib/api";
@@ -125,11 +125,13 @@ function formatPct(value: number | null): string {
 function CompareHint({
   delta,
   pct,
+  previousTitle,
   precision = 0,
   showPct = true,
 }: {
   delta: number;
   pct: number | null;
+  previousTitle: string;
   precision?: number;
   /** 无效/拒收等次要指标可只显示差值 */
   showPct?: boolean;
@@ -153,23 +155,23 @@ function CompareHint({
   }
   return (
     <Text style={{ color, fontSize: 12 }}>
-      {icon} 较昨日 {formatSigned(delta, precision)}
+      {icon} 较{previousTitle} {formatSigned(delta, precision)}
       {suffix}
     </Text>
   );
 }
 
-function TodayComparePanel({ compare }: { compare: CodStatsDayCompare }) {
-  const { today, yesterday } = compare;
+function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
+  const { current, previous } = compare;
   return (
     <Card
       size="small"
       className="cod-stats-today-card"
       title={
         <Space size={8}>
-          <span>今日数据</span>
+          <span>{compare.current_title}数据</span>
           <Text type="secondary" style={{ fontWeight: 400, fontSize: 13 }}>
-            {today.date} · 对比昨日 {yesterday.date}
+            {current.label} · 对比{compare.previous_title} {previous.label}
           </Text>
         </Space>
       }
@@ -177,75 +179,80 @@ function TodayComparePanel({ compare }: { compare: CodStatsDayCompare }) {
     >
       <Row gutter={[12, 12]}>
         <Col xs={12} sm={8} md={6} lg={4}>
-          <Statistic title="订单数" value={today.order_count} />
+          <Statistic title="订单数" value={current.order_count} />
           <CompareHint
             delta={compare.order_count_delta}
             pct={compare.order_count_change_pct}
+            previousTitle={compare.previous_title}
           />
           <div className="cod-stats-today-yesterday">
-            昨日 {yesterday.order_count}
+            {compare.previous_title} {previous.order_count}
           </div>
         </Col>
         <Col xs={12} sm={8} md={6} lg={5}>
           <Statistic
             title="销售额"
-            value={today.sales_amount}
+            value={current.sales_amount}
             precision={2}
           />
           <CompareHint
             delta={compare.sales_amount_delta}
             pct={compare.sales_amount_change_pct}
+            previousTitle={compare.previous_title}
             precision={2}
           />
           <div className="cod-stats-today-yesterday">
-            昨日 {yesterday.sales_amount.toFixed(2)}
+            {compare.previous_title} {previous.sales_amount.toFixed(2)}
           </div>
         </Col>
         <Col xs={12} sm={8} md={6} lg={5}>
           <Statistic
             title="无效订单数"
-            value={today.invalid_count}
+            value={current.invalid_count}
             valueStyle={{ color: "#8c8c8c" }}
           />
           <CompareHint
             delta={compare.invalid_count_delta}
             pct={null}
+            previousTitle={compare.previous_title}
             showPct={false}
           />
           <div className="cod-stats-today-yesterday">
-            昨日 {yesterday.invalid_count}
+            {compare.previous_title} {previous.invalid_count}
           </div>
         </Col>
         <Col xs={12} sm={8} md={6} lg={5}>
           <Statistic
             title="拒绝签收数额"
-            value={today.refused_amount}
+            value={current.refused_amount}
             precision={2}
             valueStyle={{ color: "#cf1322" }}
           />
           <CompareHint
             delta={compare.refused_amount_delta}
             pct={null}
+            previousTitle={compare.previous_title}
             precision={2}
             showPct={false}
           />
           <div className="cod-stats-today-yesterday">
-            昨日 {yesterday.refused_amount.toFixed(2)}
+            {compare.previous_title} {previous.refused_amount.toFixed(2)}
           </div>
         </Col>
         <Col xs={12} sm={8} md={6} lg={5}>
           <Statistic
             title="拒绝签收单数"
-            value={today.refused_count}
+            value={current.refused_count}
             valueStyle={{ color: "#cf1322" }}
           />
           <CompareHint
             delta={compare.refused_count_delta}
             pct={null}
+            previousTitle={compare.previous_title}
             showPct={false}
           />
           <div className="cod-stats-today-yesterday">
-            昨日 {yesterday.refused_count}
+            {compare.previous_title} {previous.refused_count}
           </div>
         </Col>
       </Row>
@@ -464,8 +471,7 @@ export function CodStatsPage() {
   };
 
   const summary = stats?.summary;
-  const dayCompare =
-    granularity === "day" ? stats?.day_compare ?? null : null;
+  const periodCompare = stats?.period_compare ?? null;
 
   return (
     <div className="cod-stats-page">
@@ -555,7 +561,9 @@ export function CodStatsPage() {
       </Card>
 
       <Spin spinning={loading}>
-        {dayCompare ? <TodayComparePanel compare={dayCompare} /> : null}
+        {periodCompare ? (
+          <PeriodComparePanel compare={periodCompare} />
+        ) : null}
 
         <Title level={5} style={{ margin: "0 0 12px" }}>
           筛选区间汇总
