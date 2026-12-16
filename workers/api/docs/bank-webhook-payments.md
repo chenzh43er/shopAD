@@ -66,3 +66,9 @@ POST https://acomedia.work/api/webhooks/bank/<BANK_WEBHOOK_SECRET>
 - 绑定后订单写 `cod_paid = true`，但订单状态仍保持待审核，不代替审核。
 - 同一笔收款只能绑定一次；同一笔订单只能绑定一笔收款。
 - 财务 / 物流导出沿用现有 `cod_paid` 逻辑，已绑定订单的「代收货款」留空。
+
+## 列表筛选 / 备注 / 导出
+
+- 列表支持按 `received_at` 的 `date_from` / `date_to` 筛选，以及 `status=all|unbound|bound`、keyword。
+- 每笔收款可 `PATCH /api/payments/:id/remark` 添加或修改备注（最长 500 字；留空清空）；列表展示 `remark`。
+- `POST /api/payments/export` 按当前日期筛选导出；请求体可另选 `status=all|unbound|bound`，返回 JSON 后由前端生成 Excel。

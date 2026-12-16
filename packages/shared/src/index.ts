@@ -1054,6 +1054,85 @@ export interface Paginated<T> {
   pageSize: number;
 }
 
+/** COD 订单统计粒度：日 / 周 / 月（无年） */
+export const COD_STATS_GRANULARITIES = ["day", "week", "month"] as const;
+export type CodStatsGranularity = (typeof COD_STATS_GRANULARITIES)[number];
+
+export function isCodStatsGranularity(
+  value: unknown,
+): value is CodStatsGranularity {
+  return (
+    typeof value === "string" &&
+    (COD_STATS_GRANULARITIES as readonly string[]).includes(value)
+  );
+}
+
+/** COD 订单统计：折线序列单点（按创建时间分桶） */
+export interface CodStatsSeriesPoint {
+  /** 分桶键：日 YYYY-MM-DD / 周周一 YYYY-MM-DD / 月 YYYY-MM */
+  bucket: string;
+  /** 展示标签 */
+  label: string;
+  /** 有效订单数（不含无效、拒绝签收） */
+  order_count: number;
+  /** 有效销售额（不含无效、拒绝签收） */
+  sales_amount: number;
+}
+
+/** COD 订单统计汇总（筛选区间合计） */
+export interface CodStatsSummary {
+  /** 有效订单数（不含 cancelled / cod_refused） */
+  order_count: number;
+  /** 有效销售额 */
+  sales_amount: number;
+  /** 无效订单数 */
+  invalid_count: number;
+  /** 拒绝签收订单数 */
+  refused_count: number;
+  /** 拒绝签收数额 */
+  refused_amount: number;
+}
+
+/** 按日视图：单日快照（今日 / 昨日） */
+export interface CodStatsDaySnapshot {
+  /** 本地日期 YYYY-MM-DD */
+  date: string;
+  order_count: number;
+  sales_amount: number;
+  invalid_count: number;
+  refused_count: number;
+  refused_amount: number;
+}
+
+/** 按日视图：今日相对昨日对比（仅 granularity=day 返回） */
+export interface CodStatsDayCompare {
+  today: CodStatsDaySnapshot;
+  yesterday: CodStatsDaySnapshot;
+  /** 订单数差值：今日 − 昨日 */
+  order_count_delta: number;
+  /**
+   * 订单数环比百分比；(今日−昨日)/昨日×100。
+   * 昨日为 0 且今日>0 时为 null（表示新增，无法算百分比）。
+   */
+  order_count_change_pct: number | null;
+  sales_amount_delta: number;
+  sales_amount_change_pct: number | null;
+  invalid_count_delta: number;
+  refused_amount_delta: number;
+  refused_count_delta: number;
+}
+
+/** COD 订单统计接口响应 */
+export interface CodOrderStatsResponse {
+  granularity: CodStatsGranularity;
+  date_from: string;
+  date_to: string;
+  summary: CodStatsSummary;
+  series: CodStatsSeriesPoint[];
+  /** 仅按日返回：今日数据与较昨日对比 */
+  day_compare?: CodStatsDayCompare;
+}
+
 /** 银行 webhook 收款记录 */
 export interface PaymentRecord {
   id: string;
@@ -1075,6 +1154,8 @@ export interface PaymentRecord {
   bound_order_no: string | null;
   bound_at: string | null;
   bound_by: string | null;
+  /** 后台人工备注 */
+  remark: string | null;
   received_at: string;
   created_at: string;
   updated_at: string;

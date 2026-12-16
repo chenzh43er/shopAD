@@ -5,11 +5,17 @@ import {
   canTransitionOrder,
   COD_REVERT_FALLBACK,
   isCodForceStatus,
+  isCodStatsGranularity,
   ORDER_STATUS_LABELS,
   ORDER_STATUSES,
   PAYMENT_TYPE_LABELS,
   REVIEW_STATUS_LABELS,
   REVIEW_STATUSES,
+  type CodOrderStatsResponse,
+  type CodStatsDayCompare,
+  type CodStatsDaySnapshot,
+  type CodStatsGranularity,
+  type CodStatsSeriesPoint,
   type OrderStatus,
   type PaymentType,
   type ReviewStatus,
@@ -1755,6 +1761,504 @@ ordersRoutes.get("/", async (c) => {
         }
       : {}),
   });
+});
+
+const COD_STATS_SELECT =
+  "id, status, total_amount, created_at, product:products!orders_product_id_fkey!inner(region_id)";
+const DAY_MS = 86_400_000;
+
+type LocalYmd = { y: number; m: number; d: number };
+
+/** 将 UTC 时间戳转为客户端本地日历分量（offset 与 Date#getTimezoneOffset 同义） */
+function localYmdFromUtcMs(utcMs: number, tzOffsetMinutes: number): LocalYmd {
+  const local = new Date(utcMs - tzOffsetMinutes * 60_000);
+  return {
+    y: local.getUTCFullYear(),
+    m: local.getUTCMonth() + 1,
+    d: local.getUTCDate(),
+  };
+}
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function formatYmd(parts: LocalYmd): string {
+  return `${parts.y}-${pad2(parts.m)}-${pad2(parts.d)}`;
+}
+
+function ymdToUtcMs(parts: LocalYmd, tzOffsetMinutes: number): number {
+  // 本地 00:00 → UTC：utc = local + offsetMinutes
+  return Date.UTC(parts.y, parts.m - 1, parts.d) + tzOffsetMinutes * 60_000;
+}
+
+function addLocalDays(parts: LocalYmd, days: number): LocalYmd {
+  const utc = Date.UTC(parts.y, parts.m - 1, parts.d + days);
+  const d = new Date(utc);
+  return {
+    y: d.getUTCFullYear(),
+    m: d.getUTCMonth() + 1,
+    d: d.getUTCDate(),
+  };
+}
+
+/** 本地周一（ISO 周一起） */
+function startOfLocalWeek(parts: LocalYmd): LocalYmd {
+  const dow = new Date(Date.UTC(parts.y, parts.m - 1, parts.d)).getUTCDay(); // 0=Sun
+  const delta = dow === 0 ? -6 : 1 - dow;
+  return addLocalDays(parts, delta);
+}
+
+function startOfLocalMonth(parts: LocalYmd): LocalYmd {
+  return { y: parts.y, m: parts.m, d: 1 };
+}
+
+function addLocalMonths(parts: LocalYmd, months: number): LocalYmd {
+  const utc = Date.UTC(parts.y, parts.m - 1 + months, 1);
+  const d = new Date(utc);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: 1 };
+}
+
+function monthDiffInclusive(from: LocalYmd, to: LocalYmd): number {
+  return (to.y - from.y) * 12 + (to.m - from.m) + 1;
+}
+
+function bucketKeyForOrder(
+  createdAtIso: string,
+  granularity: CodStatsGranularity,
+  tzOffsetMinutes: number,
+): string {
+  const parts = localYmdFromUtcMs(
+    new Date(createdAtIso).getTime(),
+    tzOffsetMinutes,
+  );
+  if (granularity === "day") return formatYmd(parts);
+  if (granularity === "week") return formatYmd(startOfLocalWeek(parts));
+  return `${parts.y}-${pad2(parts.m)}`;
+}
+
+function buildEmptyBuckets(
+  dateFromIso: string,
+  dateToIso: string,
+  granularity: CodStatsGranularity,
+  tzOffsetMinutes: number,
+): CodStatsSeriesPoint[] {
+  const fromParts = localYmdFromUtcMs(
+    new Date(dateFromIso).getTime(),
+    tzOffsetMinutes,
+  );
+  const toParts = localYmdFromUtcMs(
+    new Date(dateToIso).getTime(),
+    tzOffsetMinutes,
+  );
+  const series: CodStatsSeriesPoint[] = [];
+
+  if (granularity === "day") {
+    let cur = fromParts;
+    const endKey = formatYmd(toParts);
+    for (let i = 0; i < 40; i++) {
+      const key = formatYmd(cur);
+      series.push({
+        bucket: key,
+        label: `${pad2(cur.m)}-${pad2(cur.d)}`,
+        order_count: 0,
+        sales_amount: 0,
+      });
+      if (key === endKey) break;
+      cur = addLocalDays(cur, 1);
+    }
+    return series;
+  }
+
+  if (granularity === "week") {
+    let cur = startOfLocalWeek(fromParts);
+    const endWeek = startOfLocalWeek(toParts);
+    const endKey = formatYmd(endWeek);
+    for (let i = 0; i < 60; i++) {
+      const key = formatYmd(cur);
+      const weekEnd = addLocalDays(cur, 6);
+      series.push({
+        bucket: key,
+        label: `${pad2(cur.m)}-${pad2(cur.d)}~${pad2(weekEnd.m)}-${pad2(weekEnd.d)}`,
+        order_count: 0,
+        sales_amount: 0,
+      });
+      if (key === endKey) break;
+      cur = addLocalDays(cur, 7);
+    }
+    return series;
+  }
+
+  let cur = startOfLocalMonth(fromParts);
+  const endMonth = startOfLocalMonth(toParts);
+  const endKey = `${endMonth.y}-${pad2(endMonth.m)}`;
+  for (let i = 0; i < 16; i++) {
+    const key = `${cur.y}-${pad2(cur.m)}`;
+    series.push({
+      bucket: key,
+      label: key,
+      order_count: 0,
+      sales_amount: 0,
+    });
+    if (key === endKey) break;
+    cur = addLocalMonths(cur, 1);
+  }
+  return series;
+}
+
+function validateCodStatsRange(
+  dateFromIso: string,
+  dateToIso: string,
+  granularity: CodStatsGranularity,
+  tzOffsetMinutes: number,
+): string | null {
+  const fromMs = new Date(dateFromIso).getTime();
+  const toMs = new Date(dateToIso).getTime();
+  if (!(fromMs <= toMs)) return "开始日期不能晚于结束日期";
+
+  const fromParts = localYmdFromUtcMs(fromMs, tzOffsetMinutes);
+  const toParts = localYmdFromUtcMs(toMs, tzOffsetMinutes);
+
+  if (granularity === "day") {
+    const start = ymdToUtcMs(fromParts, tzOffsetMinutes);
+    const end = ymdToUtcMs(toParts, tzOffsetMinutes);
+    const days = Math.floor((end - start) / DAY_MS) + 1;
+    if (days > 31) return "按日统计日期跨度不得超过 31 天";
+    return null;
+  }
+
+  if (granularity === "week") {
+    const nowParts = localYmdFromUtcMs(Date.now(), tzOffsetMinutes);
+    const yearAgo = addLocalDays(nowParts, -365);
+    if (formatYmd(fromParts) < formatYmd(yearAgo)) {
+      return "按周统计仅支持近一年内的数据";
+    }
+    if (formatYmd(toParts) > formatYmd(nowParts)) {
+      // 允许选到今天结束；不强制报错，前端默认不会超过今天
+    }
+    const start = ymdToUtcMs(fromParts, tzOffsetMinutes);
+    const end = ymdToUtcMs(toParts, tzOffsetMinutes);
+    if (end - start > 366 * DAY_MS) {
+      return "按周统计日期跨度不得超过一年";
+    }
+    return null;
+  }
+
+  // month
+  if (monthDiffInclusive(fromParts, toParts) > 12) {
+    return "按月统计日期跨度不得超过 12 个月";
+  }
+  return null;
+}
+
+function asMoney(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function emptyDaySnapshot(date: string): CodStatsDaySnapshot {
+  return {
+    date,
+    order_count: 0,
+    sales_amount: 0,
+    invalid_count: 0,
+    refused_count: 0,
+    refused_amount: 0,
+  };
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** (current - previous) / previous * 100；昨日为 0 时今日>0 返回 null */
+function changePct(current: number, previous: number): number | null {
+  if (previous === 0) return current === 0 ? 0 : null;
+  return Math.round(((current - previous) / previous) * 1000) / 10;
+}
+
+function buildDayCompare(
+  today: CodStatsDaySnapshot,
+  yesterday: CodStatsDaySnapshot,
+): CodStatsDayCompare {
+  const todaySnap: CodStatsDaySnapshot = {
+    ...today,
+    sales_amount: roundMoney(today.sales_amount),
+    refused_amount: roundMoney(today.refused_amount),
+  };
+  const yesterdaySnap: CodStatsDaySnapshot = {
+    ...yesterday,
+    sales_amount: roundMoney(yesterday.sales_amount),
+    refused_amount: roundMoney(yesterday.refused_amount),
+  };
+  return {
+    today: todaySnap,
+    yesterday: yesterdaySnap,
+    order_count_delta: todaySnap.order_count - yesterdaySnap.order_count,
+    order_count_change_pct: changePct(
+      todaySnap.order_count,
+      yesterdaySnap.order_count,
+    ),
+    sales_amount_delta: roundMoney(
+      todaySnap.sales_amount - yesterdaySnap.sales_amount,
+    ),
+    sales_amount_change_pct: changePct(
+      todaySnap.sales_amount,
+      yesterdaySnap.sales_amount,
+    ),
+    invalid_count_delta: todaySnap.invalid_count - yesterdaySnap.invalid_count,
+    refused_amount_delta: roundMoney(
+      todaySnap.refused_amount - yesterdaySnap.refused_amount,
+    ),
+    refused_count_delta: todaySnap.refused_count - yesterdaySnap.refused_count,
+  };
+}
+
+/**
+ * COD 订单统计：按创建时间分桶折线数据 + 区间汇总。
+ * 无效订单（cancelled）与拒绝签收（cod_refused）不计入订单数 / 销售额，
+ * 但分别计入 invalid_count 与 refused_amount。
+ * 按日时额外返回今日 vs 昨日对比。
+ */
+ordersRoutes.get("/cod-stats", async (c) => {
+  const granularityRaw = c.req.query("granularity")?.trim() || "day";
+  if (!isCodStatsGranularity(granularityRaw)) {
+    return c.json({ error: "无效的统计粒度，仅支持 day / week / month" }, 400);
+  }
+  const granularity = granularityRaw as CodStatsGranularity;
+
+  const dateFromParsed = parseOptionalDateBound(
+    c.req.query("date_from"),
+    "开始日期",
+  );
+  if (!dateFromParsed.ok) return c.json({ error: dateFromParsed.error }, 400);
+  const dateToParsed = parseOptionalDateBound(c.req.query("date_to"), "结束日期");
+  if (!dateToParsed.ok) return c.json({ error: dateToParsed.error }, 400);
+  if (!dateFromParsed.iso || !dateToParsed.iso) {
+    return c.json({ error: "请提供开始与结束日期" }, 400);
+  }
+
+  const tzRaw = c.req.query("tz_offset")?.trim() ?? "0";
+  const tzOffsetMinutes = Number(tzRaw);
+  if (
+    !Number.isFinite(tzOffsetMinutes) ||
+    Math.abs(tzOffsetMinutes) > 14 * 60
+  ) {
+    return c.json({ error: "时区偏移无效" }, 400);
+  }
+
+  const rangeError = validateCodStatsRange(
+    dateFromParsed.iso,
+    dateToParsed.iso,
+    granularity,
+    tzOffsetMinutes,
+  );
+  if (rangeError) return c.json({ error: rangeError }, 400);
+
+  const regionId = c.req.query("region_id")?.trim();
+  if (!regionId) {
+    return c.json({ error: "请先选择地区" }, 400);
+  }
+
+  const productIds = parseCsvIds(c.req.query("product_ids"));
+  const supabase = createServiceClient(c.env);
+
+  let filterProductIds: string[] | null | "empty";
+  try {
+    filterProductIds = await resolveFilterProductIds(supabase, c, {
+      productIds,
+      regionId,
+      expandRegion: false,
+    });
+  } catch (e) {
+    return c.json(
+      { error: e instanceof Error ? e.message : "权限校验失败" },
+      500,
+    );
+  }
+
+  const nowParts = localYmdFromUtcMs(Date.now(), tzOffsetMinutes);
+  const todayKey = formatYmd(nowParts);
+  const yesterdayKey = formatYmd(addLocalDays(nowParts, -1));
+  const needDayCompare = granularity === "day";
+  const todaySnap = emptyDaySnapshot(todayKey);
+  const yesterdaySnap = emptyDaySnapshot(yesterdayKey);
+
+  // 按日：查询窗口覆盖今日+昨日，保证对比块有数；折线/汇总仍按用户筛选区间
+  let queryFromIso = dateFromParsed.iso!;
+  let queryToIso = dateToParsed.iso!;
+  if (needDayCompare) {
+    const yesterdayStartIso = new Date(
+      ymdToUtcMs(addLocalDays(nowParts, -1), tzOffsetMinutes),
+    ).toISOString();
+    const todayEndIso = new Date(
+      ymdToUtcMs(addLocalDays(nowParts, 1), tzOffsetMinutes) - 1,
+    ).toISOString();
+    if (yesterdayStartIso < queryFromIso) queryFromIso = yesterdayStartIso;
+    if (todayEndIso > queryToIso) queryToIso = todayEndIso;
+  }
+
+  const emptyResponse = (): CodOrderStatsResponse => ({
+    granularity,
+    date_from: dateFromParsed.iso!,
+    date_to: dateToParsed.iso!,
+    summary: {
+      order_count: 0,
+      sales_amount: 0,
+      invalid_count: 0,
+      refused_count: 0,
+      refused_amount: 0,
+    },
+    series: buildEmptyBuckets(
+      dateFromParsed.iso!,
+      dateToParsed.iso!,
+      granularity,
+      tzOffsetMinutes,
+    ),
+    ...(needDayCompare
+      ? { day_compare: buildDayCompare(todaySnap, yesterdaySnap) }
+      : {}),
+  });
+
+  if (filterProductIds === "empty") {
+    return c.json(emptyResponse());
+  }
+  if (filterProductIds && filterProductIds.length > 800) {
+    return c.json(
+      {
+        error: "可访问商品过多，请再选具体商品或收窄权限后再查询统计",
+      },
+      400,
+    );
+  }
+
+  const series = buildEmptyBuckets(
+    dateFromParsed.iso!,
+    dateToParsed.iso!,
+    granularity,
+    tzOffsetMinutes,
+  );
+  const seriesMap = new Map(series.map((p) => [p.bucket, p]));
+  const rangeFromMs = new Date(dateFromParsed.iso!).getTime();
+  const rangeToMs = new Date(dateToParsed.iso!).getTime();
+
+  let orderCount = 0;
+  let salesAmount = 0;
+  let invalidCount = 0;
+  let refusedCount = 0;
+  let refusedAmount = 0;
+
+  let from = 0;
+  for (;;) {
+    let query: any = supabase
+      .from("orders")
+      .select(COD_STATS_SELECT)
+      .eq("payment_type", "cod")
+      .gte("created_at", queryFromIso)
+      .lte("created_at", queryToIso)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + EXPORT_FETCH_PAGE - 1);
+
+    if (filterProductIds) {
+      query = query.in("product_id", filterProductIds);
+    }
+    if (regionId === REGION_UNSET) {
+      query = query.is("product.region_id", null);
+    } else {
+      query = query.eq("product.region_id", regionId);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      if (isPostgrestRangeNotSatisfiable(error)) break;
+      return c.json({ error: error.message }, 500);
+    }
+    const rows = (data ?? []) as Array<{
+      id: string;
+      status: string;
+      total_amount: unknown;
+      created_at: string;
+    }>;
+    if (rows.length === 0) break;
+
+    for (const row of rows) {
+      const amount = asMoney(row.total_amount);
+      const status = row.status;
+      const createdMs = new Date(row.created_at).getTime();
+      const inSelectedRange =
+        createdMs >= rangeFromMs && createdMs <= rangeToMs;
+      const dayKey = formatYmd(
+        localYmdFromUtcMs(createdMs, tzOffsetMinutes),
+      );
+      const dayTarget =
+        needDayCompare && dayKey === todayKey
+          ? todaySnap
+          : needDayCompare && dayKey === yesterdayKey
+            ? yesterdaySnap
+            : null;
+
+      if (status === "cancelled") {
+        if (inSelectedRange) invalidCount += 1;
+        if (dayTarget) dayTarget.invalid_count += 1;
+        continue;
+      }
+      if (status === "cod_refused") {
+        if (inSelectedRange) {
+          refusedCount += 1;
+          refusedAmount += amount;
+        }
+        if (dayTarget) {
+          dayTarget.refused_count += 1;
+          dayTarget.refused_amount += amount;
+        }
+        continue;
+      }
+
+      if (inSelectedRange) {
+        orderCount += 1;
+        salesAmount += amount;
+        const key = bucketKeyForOrder(
+          row.created_at,
+          granularity,
+          tzOffsetMinutes,
+        );
+        const point = seriesMap.get(key);
+        if (point) {
+          point.order_count += 1;
+          point.sales_amount += amount;
+        }
+      }
+      if (dayTarget) {
+        dayTarget.order_count += 1;
+        dayTarget.sales_amount += amount;
+      }
+    }
+
+    if (rows.length < EXPORT_FETCH_PAGE) break;
+    from += EXPORT_FETCH_PAGE;
+  }
+
+  const response: CodOrderStatsResponse = {
+    granularity,
+    date_from: dateFromParsed.iso!,
+    date_to: dateToParsed.iso!,
+    summary: {
+      order_count: orderCount,
+      sales_amount: roundMoney(salesAmount),
+      invalid_count: invalidCount,
+      refused_count: refusedCount,
+      refused_amount: roundMoney(refusedAmount),
+    },
+    series: series.map((p) => ({
+      ...p,
+      sales_amount: roundMoney(p.sales_amount),
+    })),
+    ...(needDayCompare
+      ? { day_compare: buildDayCompare(todaySnap, yesterdaySnap) }
+      : {}),
+  };
+  return c.json(response);
 });
 
 /** 财务导出筛选项：有权限的商品 +（管理员）已出现的归属成员 */

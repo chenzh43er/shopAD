@@ -17,6 +17,7 @@ export function getOrdersListFrom(): string | null {
 }
 
 export const COD_MENU_PATHS = new Set([
+  "/cod/stats",
   "/cod/all",
   "/cod/pending_review",
   "/cod/awaiting_confirm",

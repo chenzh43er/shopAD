@@ -11,6 +11,7 @@ import {
   TeamOutlined,
   LinkOutlined,
   WalletOutlined,
+  LineChartOutlined,
 } from "@ant-design/icons";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { USER_ROLE_LABELS } from "@shopad/shared";
@@ -70,6 +71,11 @@ export function AdminLayout() {
         icon: <DollarOutlined />,
         label: "COD订单",
         children: [
+          {
+            key: "/cod/stats",
+            icon: <LineChartOutlined />,
+            label: <Link to="/cod/stats">订单统计</Link>,
+          },
           {
             key: "/cod/all",
             label: <Link to="/cod/all">全部订单</Link>,

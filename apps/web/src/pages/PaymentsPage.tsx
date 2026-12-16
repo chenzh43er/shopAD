@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Button,
+  Dropdown,
   Input,
   Modal,
   Space,
@@ -12,6 +13,7 @@ import {
   message,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import type { MenuProps } from "antd";
 import { Link } from "react-router-dom";
 import type {
   Paginated,
@@ -19,7 +21,9 @@ import type {
   PendingPaymentOrder,
 } from "@shopad/shared";
 import { apiFetch } from "../lib/api";
-import dayjs from "dayjs";
+import { OrderDateTimeFilter } from "../components/OrderDateTimeFilter";
+import { INPUT_LIMITS } from "../lib/inputLimits";
+import dayjs, { type Dayjs } from "dayjs";
 
 type PaymentListResponse = Paginated<PaymentRecord>;
 type PendingOrdersResponse = Paginated<PendingPaymentOrder>;
@@ -45,6 +49,7 @@ export function PaymentsPage() {
   const [status, setStatus] = useState<PaymentStatusFilter>("all");
   const [keyword, setKeyword] = useState("");
   const [keywordDraft, setKeywordDraft] = useState("");
+  const [dateRange, setDateRange] = useState<[Dayjs, Dayjs] | null>(null);
 
   const [bindPayment, setBindPayment] = useState<PaymentRecord | null>(null);
   const [pendingLoading, setPendingLoading] = useState(false);
@@ -62,6 +67,11 @@ export function PaymentsPage() {
   const [selectedOrderId, setSelectedOrderId] = useState<string>("");
   const [binding, setBinding] = useState(false);
 
+  const [remarkTarget, setRemarkTarget] = useState<PaymentRecord | null>(null);
+  const [remarkDraft, setRemarkDraft] = useState("");
+  const [remarkSaving, setRemarkSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
   const loadPayments = useCallback(async () => {
     setLoading(true);
     try {
@@ -71,6 +81,8 @@ export function PaymentsPage() {
       });
       if (status !== "all") params.set("status", status);
       if (keyword.trim()) params.set("keyword", keyword.trim());
+      if (dateRange?.[0]) params.set("date_from", dateRange[0].toISOString());
+      if (dateRange?.[1]) params.set("date_to", dateRange[1].toISOString());
       const res = await apiFetch<PaymentListResponse>(
         `/api/payments?${params.toString()}`,
       );
@@ -81,7 +93,7 @@ export function PaymentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, status, keyword]);
+  }, [page, pageSize, status, keyword, dateRange]);
 
   useEffect(() => {
     void loadPayments();
@@ -184,6 +196,106 @@ export function PaymentsPage() {
     }
   };
 
+  const openRemark = (row: PaymentRecord) => {
+    setRemarkTarget(row);
+    setRemarkDraft(row.remark ?? "");
+  };
+
+  const closeRemark = () => {
+    if (remarkSaving) return;
+    setRemarkTarget(null);
+    setRemarkDraft("");
+  };
+
+  const saveRemark = async () => {
+    if (!remarkTarget) return;
+    setRemarkSaving(true);
+    try {
+      const trimmed = remarkDraft.trim();
+      const res = await apiFetch<{ ok: true; data: PaymentRecord }>(
+        `/api/payments/${remarkTarget.id}/remark`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ remark: trimmed || null }),
+        },
+      );
+      message.success(trimmed ? "备注已保存" : "备注已清空");
+      setData((prev) =>
+        prev.map((row) => (row.id === res.data.id ? res.data : row)),
+      );
+      setRemarkTarget(null);
+      setRemarkDraft("");
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : "保存备注失败");
+    } finally {
+      setRemarkSaving(false);
+    }
+  };
+
+  const handleExport = async (exportStatus: PaymentStatusFilter) => {
+    setExporting(true);
+    try {
+      const payload: {
+        status: PaymentStatusFilter;
+        keyword?: string;
+        date_from?: string;
+        date_to?: string;
+      } = { status: exportStatus };
+      if (keyword.trim()) payload.keyword = keyword.trim();
+      if (dateRange?.[0]) payload.date_from = dateRange[0].toISOString();
+      if (dateRange?.[1]) payload.date_to = dateRange[1].toISOString();
+
+      const res = await apiFetch<{ data: PaymentRecord[]; total: number }>(
+        "/api/payments/export",
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+          timeoutMs: 120_000,
+        },
+      );
+
+      if (!res.data.length) {
+        message.warning("当前筛选条件下没有可导出的收款记录");
+        return;
+      }
+
+      const [
+        { buildPaymentsExcel, paymentsExportFilename },
+        { downloadBlob },
+      ] = await Promise.all([
+        import("../lib/buildPaymentsExcel"),
+        import("../lib/downloadBlob"),
+      ]);
+      downloadBlob(
+        buildPaymentsExcel(res.data),
+        paymentsExportFilename(exportStatus),
+      );
+      message.success(`已导出 ${res.total} 条收款记录`);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : "导出失败");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportMenuItems: MenuProps["items"] = [
+    {
+      key: "all",
+      label: "导出全部",
+      onClick: () => void handleExport("all"),
+    },
+    {
+      key: "unbound",
+      label: "导出待绑定",
+      onClick: () => void handleExport("unbound"),
+    },
+    {
+      key: "bound",
+      label: "导出已绑定",
+      onClick: () => void handleExport("bound"),
+    },
+  ];
+
   const paymentColumns: ColumnsType<PaymentRecord> = [
     {
       title: "收款时间",
@@ -249,18 +361,29 @@ export function PaymentsPage() {
       },
     },
     {
+      title: "备注",
+      dataIndex: "remark",
+      width: 200,
+      ellipsis: true,
+      render: (value: string | null) => value?.trim() || "—",
+    },
+    {
       title: "操作",
       key: "actions",
-      width: 110,
+      width: 180,
       fixed: "right",
-      render: (_, row) =>
-        row.order_id ? (
-          <Typography.Text type="secondary">已处理</Typography.Text>
-        ) : (
-          <Button type="primary" size="small" onClick={() => openBind(row)}>
-            绑定订单
+      render: (_, row) => (
+        <Space size={8}>
+          {row.order_id ? null : (
+            <Button type="primary" size="small" onClick={() => openBind(row)}>
+              绑定订单
+            </Button>
+          )}
+          <Button size="small" onClick={() => openRemark(row)}>
+            {row.remark?.trim() ? "修改备注" : "添加备注"}
           </Button>
-        ),
+        </Space>
+      ),
     },
   ];
 
@@ -320,13 +443,22 @@ export function PaymentsPage() {
           <h1>收款记录</h1>
           <span className="list-count">共 {total} 条</span>
         </div>
-        <Button onClick={() => void loadPayments()} loading={loading}>
-          刷新
-        </Button>
+        <Space>
+          <Dropdown
+            menu={{ items: exportMenuItems }}
+            placement="bottomRight"
+            disabled={exporting}
+          >
+            <Button loading={exporting}>导出 Excel</Button>
+          </Dropdown>
+          <Button onClick={() => void loadPayments()} loading={loading}>
+            刷新
+          </Button>
+        </Space>
       </div>
 
       <p style={{ color: "#666", marginTop: -8, marginBottom: 12 }}>
-        银行到账 webhook 自动写入。绑定后订单标记为已付款，财务 / 物流导出的「代收货款」留空；仅可绑定待审核 COD 订单。
+        银行到账 webhook 自动写入。绑定后订单标记为已付款，财务 / 物流导出的「代收货款」留空；仅可绑定待审核 COD 订单。导出按当前日期筛选，可另选全部 / 待绑定 / 已绑定。
       </p>
 
       <Tabs
@@ -343,7 +475,14 @@ export function PaymentsPage() {
         style={{ marginBottom: 4 }}
       />
 
-      <Space wrap style={{ marginBottom: 14 }}>
+      <Space wrap style={{ marginBottom: 14 }} align="start">
+        <OrderDateTimeFilter
+          value={dateRange}
+          onChange={(next) => {
+            setDateRange(next);
+            setPage(1);
+          }}
+        />
         <Input
           value={keywordDraft}
           onChange={(e) => setKeywordDraft(e.target.value)}
@@ -354,6 +493,7 @@ export function PaymentsPage() {
           allowClear
           placeholder="Reference / 订单号 / 银行交易号"
           style={{ width: 300 }}
+          maxLength={INPUT_LIMITS.search}
         />
         <Button
           onClick={() => {
@@ -367,6 +507,7 @@ export function PaymentsPage() {
           onClick={() => {
             setKeywordDraft("");
             setKeyword("");
+            setDateRange(null);
             setPage(1);
           }}
         >
@@ -379,7 +520,7 @@ export function PaymentsPage() {
         loading={loading}
         columns={paymentColumns}
         dataSource={data}
-        scroll={{ x: 1100 }}
+        scroll={{ x: 1320 }}
         pagination={{
           current: page,
           pageSize,
@@ -393,6 +534,38 @@ export function PaymentsPage() {
           },
         }}
       />
+
+      <Modal
+        title={remarkTarget?.remark?.trim() ? "修改备注" : "添加备注"}
+        open={Boolean(remarkTarget)}
+        onCancel={closeRemark}
+        onOk={() => void saveRemark()}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={remarkSaving}
+        destroyOnClose
+      >
+        {remarkTarget ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 14 }}
+            message={`${formatAmount(remarkTarget.amount, remarkTarget.currency)}　${formatDateTime(remarkTarget.received_at)}`}
+            description={`Reference：${remarkTarget.reference || "—"}　银行交易号：${remarkTarget.provider_transaction_id}`}
+          />
+        ) : null}
+        <div style={{ marginBottom: 24 }}>
+          <Input.TextArea
+            value={remarkDraft}
+            onChange={(e) => setRemarkDraft(e.target.value)}
+            placeholder="请输入备注；留空保存则清空备注"
+            rows={4}
+            maxLength={INPUT_LIMITS.remark}
+            showCount
+            allowClear
+          />
+        </div>
+      </Modal>
 
       <Modal
         title="绑定待审核订单"
@@ -484,4 +657,3 @@ export function PaymentsPage() {
     </div>
   );
 }
-

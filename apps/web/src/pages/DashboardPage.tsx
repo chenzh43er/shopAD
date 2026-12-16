@@ -20,6 +20,7 @@ import {
   GlobalOutlined,
   LinkOutlined,
   PayCircleOutlined,
+  LineChartOutlined,
   ShoppingOutlined,
   StopOutlined,
   TeamOutlined,
@@ -48,6 +49,14 @@ const MODULES: ModuleCard[] = [
     linkLabel: "进入商品列表",
     icon: <ShoppingOutlined />,
     tags: ["多地区", "套餐", "多语言", "像素"],
+  },
+  {
+    title: "COD 订单统计",
+    desc: "按创建时间查看订单数与销售额折线；默认近 7 天，支持日/周/月；无效订单与拒绝签收单独统计。",
+    to: "/cod/stats",
+    linkLabel: "进入订单统计",
+    icon: <LineChartOutlined />,
+    tags: ["折线图", "日/周/月", "汇总"],
   },
   {
     title: "全部订单",
