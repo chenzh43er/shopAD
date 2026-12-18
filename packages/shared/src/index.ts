@@ -261,6 +261,13 @@ export interface ActorRef {
   display_name: string | null;
 }
 
+/** 商品分类（一个商品对应一个分类）；提前声明供 Product 引用 */
+export interface ProductCategoryRef {
+  id: string;
+  name: string;
+  remark: string | null;
+}
+
 export interface Product {
   id: string;
   /** 商品标题(内部) */
@@ -294,6 +301,8 @@ export interface Product {
   title_external: string | null;
   /** Facebook像素id，多个用#分隔 */
   facebook_pixel_id: string | null;
+  /** Facebook CAPI 访问口令（Conversions API access token，仅服务端） */
+  facebook_access_token: string | null;
   /** Google转化ID */
   google_conversion_id: string | null;
   /** Google Label */
@@ -320,6 +329,10 @@ export interface Product {
   region_id: string | null;
   /** 关联地区（查询时附带） */
   region?: { id: string; name: string; remark: string | null } | null;
+  /** 关联分类 id（一个商品对应一个分类） */
+  category_id: string | null;
+  /** 关联分类（查询时附带） */
+  category?: ProductCategoryRef | null;
   created_by: string | null;
   updated_by: string | null;
   created_at: string;
@@ -842,6 +855,23 @@ export interface UpsertCurrencyInput {
   sort_order?: number;
 }
 
+/** 商品分类（一个商品对应一个分类） */
+export interface ProductCategory extends ProductCategoryRef {
+  created_at: string;
+  updated_at: string;
+  /** 已关联商品数（列表查询时附带） */
+  product_count?: number;
+  /** 已关联商品 id（详情 / 编辑时附带） */
+  product_ids?: string[];
+}
+
+export interface UpsertProductCategoryInput {
+  name: string;
+  remark?: string | null;
+  /** 勾选归属本分类的商品 id；未传则不改关联 */
+  product_ids?: string[];
+}
+
 /** 落地页域名 */
 export interface Domain {
   id: string;
@@ -1081,6 +1111,8 @@ export interface CodStatsSeriesPoint {
 
 /** COD 订单统计汇总（筛选区间合计） */
 export interface CodStatsSummary {
+  /** 全部订单数（含无效、拒绝签收） */
+  total_count: number;
   /** 有效订单数（不含 cancelled / cod_refused） */
   order_count: number;
   /** 有效销售额 */
@@ -1091,6 +1123,23 @@ export interface CodStatsSummary {
   refused_count: number;
   /** 拒绝签收数额 */
   refused_amount: number;
+  /**
+   * 已确认订单数：已发货或其后成功态（cod_shipped / cod_completed），
+   * 不含拒绝签收与无效订单
+   */
+  confirmed_count: number;
+  /** 已签收订单数（cod_completed） */
+  signed_count: number;
+  /**
+   * 确认率：confirmed_count / total_count × 100；
+   * 区间无订单时为 null
+   */
+  confirm_rate: number | null;
+  /**
+   * 签收率：signed_count / total_count × 100；
+   * 区间无订单时为 null
+   */
+  signed_rate: number | null;
 }
 
 /** 周期快照（今日/本周/本月 或 昨日/上周/上月） */
@@ -1099,11 +1148,16 @@ export interface CodStatsPeriodSnapshot {
   key: string;
   /** 展示标签 */
   label: string;
+  total_count: number;
   order_count: number;
   sales_amount: number;
   invalid_count: number;
   refused_count: number;
   refused_amount: number;
+  confirmed_count: number;
+  signed_count: number;
+  confirm_rate: number | null;
+  signed_rate: number | null;
 }
 
 /**
@@ -1131,6 +1185,10 @@ export interface CodStatsPeriodCompare {
   invalid_count_delta: number;
   refused_amount_delta: number;
   refused_count_delta: number;
+  /** 确认率差值（百分点） */
+  confirm_rate_delta: number | null;
+  /** 签收率差值（百分点） */
+  signed_rate_delta: number | null;
 }
 
 /** COD 订单统计接口响应 */
@@ -1206,6 +1264,7 @@ export interface CreateProductInput {
   link_suffix?: string | null;
   title_external?: string | null;
   facebook_pixel_id?: string | null;
+  facebook_access_token?: string | null;
   google_conversion_id?: string | null;
   google_label?: string | null;
   kwai_pixel_id?: string | null;
@@ -1220,6 +1279,7 @@ export interface CreateProductInput {
   free_shipping?: boolean;
   region_id?: string | null;
   domain_id?: string | null;
+  category_id?: string | null;
   /** 所属人（profiles.id 列表）；仅超级管理员可指定，可多名 */
   owner_ids?: string[];
 }
@@ -1237,6 +1297,7 @@ export interface UpdateProductInput {
   link_suffix?: string | null;
   title_external?: string | null;
   facebook_pixel_id?: string | null;
+  facebook_access_token?: string | null;
   google_conversion_id?: string | null;
   google_label?: string | null;
   kwai_pixel_id?: string | null;
@@ -1251,6 +1312,7 @@ export interface UpdateProductInput {
   free_shipping?: boolean;
   region_id?: string | null;
   domain_id?: string | null;
+  category_id?: string | null;
   /** 所属人（profiles.id 列表）；仅超级管理员可指定，可多名 */
   owner_ids?: string[];
 }

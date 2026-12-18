@@ -56,6 +56,7 @@ const FIELD_LABELS: Record<string, string> = {
   gallery_urls: "轮播图",
   detail_image_urls: "详情图",
   facebook_pixel_id: "Facebook 像素",
+  facebook_access_token: "Facebook CAPI Token",
   google_conversion_id: "Google 转化 ID",
   google_label: "Google Label",
   kwai_pixel_id: "Kwai 像素",
@@ -265,6 +266,15 @@ function formatDiffLine(d: FieldDiff): string {
   }
   if (baseField === "badge_text") {
     return `${label}：${formatBadgeText(d.from)} → ${formatBadgeText(d.to)}`;
+  }
+  if (d.field === "facebook_access_token") {
+    const mask = (v: unknown) => {
+      if (v === undefined || v === null || v === "") return "—";
+      const text = String(v);
+      if (text.length <= 8) return "已填写";
+      return `${text.slice(0, 4)}…${text.slice(-4)}（已脱敏）`;
+    };
+    return `${label}：${mask(d.from)} → ${mask(d.to)}`;
   }
   return `${label}：${formatScalar(d.from)} → ${formatScalar(d.to)}`;
 }

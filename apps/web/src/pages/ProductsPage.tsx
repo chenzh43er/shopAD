@@ -20,6 +20,7 @@ import {
   type AddressLibrary,
   type Paginated,
   type Product,
+  type ProductCategory,
   type ProductStatus,
 } from "@shopad/shared";
 import { apiFetch } from "../lib/api";
@@ -44,6 +45,8 @@ const ACTIVE_STATUS_OPTIONS = (
 
 /** 筛选未设置地区的商品 */
 const REGION_UNSET = "__none__";
+/** 筛选未设置分类的商品 */
+const CATEGORY_UNSET = "__none__";
 
 /** 店面链接：https://{host}/{region}/{link_suffix}，如 /id/xxx、/sa/xxx */
 function buildProductUrl(product: Product): string | null {
@@ -64,8 +67,13 @@ export function ProductsPage() {
   const [regionId, setRegionId] = useState<string | undefined>(
     () => searchParams.get("region_id") ?? undefined,
   );
+  const [categoryId, setCategoryId] = useState<string | undefined>(
+    () => searchParams.get("category_id") ?? undefined,
+  );
   const [regions, setRegions] = useState<AddressLibrary[]>([]);
   const [regionsLoading, setRegionsLoading] = useState(false);
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
@@ -88,6 +96,7 @@ export function ProductsPage() {
         region_id: regionId,
       });
       if (q.trim()) params.set("q", q.trim());
+      if (categoryId) params.set("category_id", categoryId);
       if (isDeletedTab) {
         params.set("status", "off_sale");
       } else if (status) {
@@ -113,7 +122,7 @@ export function ProductsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, q, status, regionId, isDeletedTab]);
+  }, [page, pageSize, q, status, regionId, categoryId, isDeletedTab]);
 
   useEffect(() => {
     void load();
@@ -142,6 +151,29 @@ export function ProductsPage() {
         }
       } finally {
         if (!cancelled) setRegionsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setCategoriesLoading(true);
+      try {
+        const res = await apiFetch<{ data: ProductCategory[] }>(
+          "/api/product-categories",
+        );
+        if (cancelled) return;
+        setCategories(res.data ?? []);
+      } catch (e) {
+        if (!cancelled) {
+          message.error(e instanceof Error ? e.message : "加载分类失败");
+        }
+      } finally {
+        if (!cancelled) setCategoriesLoading(false);
       }
     })();
     return () => {
@@ -246,6 +278,12 @@ export function ProductsPage() {
       render: (_, row) => row.region?.name || "—",
     },
     {
+      title: "分类",
+      key: "category",
+      width: 140,
+      render: (_, row) => row.category?.name || "—",
+    },
+    {
       title: "域名",
       key: "domain",
       width: 180,
@@ -296,7 +334,7 @@ export function ProductsPage() {
     <div>
       <div className="page-header">
         <div className="page-header-title">
-          <h1>商品管理</h1>
+          <h1>商品列表</h1>
           <span className="list-count">共 {total} 条</span>
         </div>
         {!isDeletedTab && (
@@ -376,6 +414,32 @@ export function ProductsPage() {
           options={[
             ...regions.map((r) => ({ value: r.id, label: r.name })),
             { value: REGION_UNSET, label: "未设置地区" },
+          ]}
+        />
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder="分类"
+          loading={categoriesLoading}
+          style={{ width: 180 }}
+          value={categoryId}
+          onChange={(v) => {
+            setPage(1);
+            setCategoryId(v);
+            setSearchParams(
+              (prev) => {
+                const next = new URLSearchParams(prev);
+                if (v) next.set("category_id", v);
+                else next.delete("category_id");
+                return next;
+              },
+              { replace: true },
+            );
+          }}
+          options={[
+            ...categories.map((c) => ({ value: c.id, label: c.name })),
+            { value: CATEGORY_UNSET, label: "未设置分类" },
           ]}
         />
         <Button onClick={() => void load()}>刷新</Button>

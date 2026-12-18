@@ -53,7 +53,7 @@ const MODULES: ModuleCard[] = [
   },
   {
     title: "COD 订单统计",
-    desc: "按创建时间查看订单数与销售额折线；默认近 7 天，支持日/周/月；无效订单与拒绝签收单独统计。",
+    desc: "按创建时间查看订单数、销售额、确认率与签收率；按日默认近 7 天，按周默认上周，按月默认上个月。",
     to: "/cod/stats",
     linkLabel: "进入订单统计",
     icon: <LineChartOutlined />,

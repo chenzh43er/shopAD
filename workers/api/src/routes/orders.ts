@@ -35,6 +35,7 @@ import {
   createOrderAccessChecker,
   isSuperAdmin,
   listAccessibleProductIds,
+  mapProductCategoryLabels,
   mapProductOwnerMemberLabels,
   persistOrderOwnerMembers,
   scopeProductsByOwner,
@@ -95,9 +96,9 @@ async function fetchAllExportRows(
 /** 列表页所需列 + 审核人 / 币种 embed（单次查询，减少往返） */
 const ORDER_LIST_SELECT =
   "id, order_no, shipping_order_no, product_id, product_name, package_name, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_address, shipping_province, shipping_city, shipping_district, shipping_detail, total_amount, shipping_fee, shipping_amount, product_amount, product_link, free_shipping, status, review_status, reject_reason, remark, owner_member, reviewed_by, payment_type, cod_paid, created_at, updated_at, reviewer:profiles!orders_reviewed_by_fkey(id, display_name), product:products!orders_product_id_fkey(currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix))";
-/** 带地区筛选时用 !inner，避免把地区展开成超大 product_id IN (...) */
-const ORDER_LIST_SELECT_REGION =
-  "id, order_no, shipping_order_no, product_id, product_name, package_name, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_address, shipping_province, shipping_city, shipping_district, shipping_detail, total_amount, shipping_fee, shipping_amount, product_amount, product_link, free_shipping, status, review_status, reject_reason, remark, owner_member, reviewed_by, payment_type, cod_paid, created_at, updated_at, reviewer:profiles!orders_reviewed_by_fkey(id, display_name), product:products!orders_product_id_fkey!inner(region_id, currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix))";
+/** 带地区/分类筛选时用 !inner，避免把筛选展开成超大 product_id IN (...) */
+const ORDER_LIST_SELECT_PRODUCT_INNER =
+  "id, order_no, shipping_order_no, product_id, product_name, package_name, sku_code, sku_snapshot, quantity, package_count, gift_snapshot, customer_name, customer_phone, shipping_address, shipping_province, shipping_city, shipping_district, shipping_detail, total_amount, shipping_fee, shipping_amount, product_amount, product_link, free_shipping, status, review_status, reject_reason, remark, owner_member, reviewed_by, payment_type, cod_paid, created_at, updated_at, reviewer:profiles!orders_reviewed_by_fkey(id, display_name), product:products!orders_product_id_fkey!inner(region_id, category_id, currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix))";
 
 function parseCsvIds(raw: unknown): string[] {
   const parts: string[] = [];
@@ -357,6 +358,15 @@ function applyExportListFilters(query: any, filters: ExportListFilters) {
 
 /** 筛选未关联地区库的商品 */
 const REGION_UNSET = "__none__";
+/** 筛选未关联分类的商品 */
+const CATEGORY_UNSET = "__none__";
+
+function needsProductInnerJoin(
+  regionId?: string | null,
+  categoryId?: string | null,
+): boolean {
+  return Boolean(regionId) || Boolean(categoryId);
+}
 
 type ServiceClient = ReturnType<
   typeof import("../lib/supabase").createServiceClient
@@ -404,19 +414,58 @@ async function listProductIdsByRegion(
   return ids.length === 0 ? "empty" : ids;
 }
 
-/** 将地区筛选与已有商品 id 范围取交集 */
+/**
+ * 按商品分类 id 解析可筛选的商品 id 列表（含所属人权限）。
+ * @returns `"empty"` 表示无匹配商品
+ */
+async function listProductIdsByCategory(
+  supabase: ServiceClient,
+  c: AppContext,
+  categoryId: string,
+  accessible?: string[] | "all",
+): Promise<string[] | "empty"> {
+  let productQuery = supabase.from("products").select("id");
+  if (categoryId === CATEGORY_UNSET) {
+    productQuery = productQuery.is("category_id", null);
+  } else {
+    productQuery = productQuery.eq("category_id", categoryId);
+  }
+
+  if (accessible !== undefined) {
+    if (accessible === "all") {
+      // super admin：不按所属人收窄
+    } else if (accessible.length === 0) {
+      return "empty";
+    } else {
+      productQuery = productQuery.in("id", accessible);
+    }
+  } else {
+    const scoped = await scopeProductsByOwner(productQuery, supabase, c);
+    if (!scoped.ok) return "empty";
+    productQuery = scoped.query;
+  }
+
+  const { data, error } = await productQuery;
+  if (error) throw new Error(error.message);
+
+  const ids = (data ?? []).map((row) => row.id as string);
+  return ids.length === 0 ? "empty" : ids;
+}
+
+/** 将地区/分类筛选与已有商品 id 范围取交集 */
 function intersectProductIds(
   base: string[] | null,
-  regionIds: string[],
+  nextIds: string[],
 ): string[] {
-  if (base === null) return regionIds;
-  const allowed = new Set(regionIds);
+  if (base === null) return nextIds;
+  const allowed = new Set(nextIds);
   return base.filter((id) => allowed.has(id));
 }
 
 /**
- * 解析导出/列表用的商品 id 范围：所属人权限 × 弹窗所选商品 ×（可选）地区筛选。
+ * 解析导出/列表用的商品 id 范围：所属人权限 × 弹窗所选商品 ×（可选）地区/分类筛选。
  * @param opts.expandRegion 为 false 时不把地区展开成商品 id（列表请用 products!inner 过滤）
+ * @param opts.expandCategory 为 false 时不把分类展开成商品 id（列表请用 products!inner 过滤）
  * @returns `"empty"` 表示无匹配商品；`null` 表示不限制商品
  */
 async function resolveFilterProductIds(
@@ -425,7 +474,9 @@ async function resolveFilterProductIds(
   opts: {
     productIds: string[];
     regionId?: string;
+    categoryId?: string;
     expandRegion?: boolean;
+    expandCategory?: boolean;
   },
 ): Promise<string[] | null | "empty"> {
   let allowedProductIds: string[] | "all";
@@ -460,6 +511,21 @@ async function resolveFilterProductIds(
     );
     if (regionProductIds === "empty") return "empty";
     filterProductIds = intersectProductIds(filterProductIds, regionProductIds);
+    if (filterProductIds.length === 0) return "empty";
+  }
+
+  if (opts.categoryId && opts.expandCategory !== false) {
+    const categoryProductIds = await listProductIdsByCategory(
+      supabase,
+      c,
+      opts.categoryId,
+      allowedProductIds,
+    );
+    if (categoryProductIds === "empty") return "empty";
+    filterProductIds = intersectProductIds(
+      filterProductIds,
+      categoryProductIds,
+    );
     if (filterProductIds.length === 0) return "empty";
   }
 
@@ -1414,6 +1480,7 @@ ordersRoutes.get("/", async (c) => {
   const dateFrom = c.req.query("date_from")?.trim();
   const dateTo = c.req.query("date_to")?.trim();
   const regionId = c.req.query("region_id")?.trim();
+  const categoryId = c.req.query("category_id")?.trim();
   const productIds = parseCsvIds(c.req.query("product_ids"));
   const sortRaw = c.req.query("sort")?.trim() ?? "created_at.desc";
   const sortAsc = sortRaw === "created_at.asc";
@@ -1459,15 +1526,20 @@ ordersRoutes.get("/", async (c) => {
   }
 
   const supabase = createServiceClient(c.env);
-  const listSelect: string = regionId ? ORDER_LIST_SELECT_REGION : ORDER_LIST_SELECT;
+  const useProductInner = needsProductInnerJoin(regionId, categoryId);
+  const listSelect: string = useProductInner
+    ? ORDER_LIST_SELECT_PRODUCT_INNER
+    : ORDER_LIST_SELECT;
 
   let filterProductIds: string[] | null | "empty";
   try {
-    // 地区不走超大 IN：下面用 products!inner + region_id 过滤
+    // 地区/分类不走超大 IN：下面用 products!inner 过滤
     filterProductIds = await resolveFilterProductIds(supabase, c, {
       productIds,
       regionId: regionId || undefined,
+      categoryId: categoryId || undefined,
       expandRegion: false,
+      expandCategory: false,
     });
   } catch (e) {
     return c.json(
@@ -1532,6 +1604,11 @@ ordersRoutes.get("/", async (c) => {
     } else if (regionId) {
       query = query.eq("product.region_id", regionId);
     }
+    if (categoryId === CATEGORY_UNSET) {
+      query = query.is("product.category_id", null);
+    } else if (categoryId) {
+      query = query.eq("product.category_id", categoryId);
+    }
     if (batchByOrderNo) {
       query = query.in("order_no", orderNos);
     } else if (batchByPhone) {
@@ -1573,8 +1650,8 @@ ordersRoutes.get("/", async (c) => {
     error: string | null;
   }> = includeCounts
     ? (async () => {
-        const countSelect = regionId
-          ? "id, product:products!orders_product_id_fkey!inner(region_id)"
+        const countSelect = useProductInner
+          ? "id, product:products!orders_product_id_fkey!inner(region_id, category_id)"
           : "id";
         const countOne = async (predicate?: {
           status?: OrderStatus;
@@ -1645,8 +1722,8 @@ ordersRoutes.get("/", async (c) => {
       : batchByPhone
         ? "customer_phone"
         : "shipping_order_no";
-    const batchSelect = regionId
-      ? `${field}, product:products!orders_product_id_fkey!inner(region_id)`
+    const batchSelect = useProductInner
+      ? `${field}, product:products!orders_product_id_fkey!inner(region_id, category_id)`
       : field;
     let batchQuery: any = supabase
       .from("orders")
@@ -1764,7 +1841,7 @@ ordersRoutes.get("/", async (c) => {
 });
 
 const COD_STATS_SELECT =
-  "id, status, total_amount, created_at, product:products!orders_product_id_fkey!inner(region_id)";
+  "id, status, total_amount, created_at, product:products!orders_product_id_fkey!inner(region_id, category_id)";
 const DAY_MS = 86_400_000;
 
 type LocalYmd = { y: number; m: number; d: number };
@@ -1963,11 +2040,16 @@ function emptyPeriodSnapshot(
   return {
     key,
     label,
+    total_count: 0,
     order_count: 0,
     sales_amount: 0,
     invalid_count: 0,
     refused_count: 0,
     refused_amount: 0,
+    confirmed_count: 0,
+    signed_count: 0,
+    confirm_rate: null,
+    signed_rate: null,
   };
 }
 
@@ -1975,10 +2057,33 @@ function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** 比率百分比，保留 1 位小数；总数为 0 时返回 null */
+function ratePct(count: number, total: number): number | null {
+  if (total <= 0) return null;
+  return Math.round((count / total) * 1000) / 10;
+}
+
 /** (current - previous) / previous * 100；上一为 0 时当前>0 返回 null */
 function changePct(current: number, previous: number): number | null {
   if (previous === 0) return current === 0 ? 0 : null;
   return Math.round(((current - previous) / previous) * 1000) / 10;
+}
+
+function rateDelta(
+  current: number | null,
+  previous: number | null,
+): number | null {
+  if (current == null || previous == null) return null;
+  return Math.round((current - previous) * 10) / 10;
+}
+
+/** 已发货或其后成功态（不含拒绝签收 / 无效） */
+function isConfirmedStatus(status: string): boolean {
+  return status === "cod_shipped" || status === "cod_completed";
+}
+
+function isSignedStatus(status: string): boolean {
+  return status === "cod_completed";
 }
 
 function finalizePeriodSnapshot(
@@ -1988,6 +2093,8 @@ function finalizePeriodSnapshot(
     ...snap,
     sales_amount: roundMoney(snap.sales_amount),
     refused_amount: roundMoney(snap.refused_amount),
+    confirm_rate: ratePct(snap.confirmed_count, snap.total_count),
+    signed_rate: ratePct(snap.signed_count, snap.total_count),
   };
 }
 
@@ -2013,6 +2120,8 @@ function buildPeriodCompare(
     invalid_count_delta: cur.invalid_count - prev.invalid_count,
     refused_amount_delta: roundMoney(cur.refused_amount - prev.refused_amount),
     refused_count_delta: cur.refused_count - prev.refused_count,
+    confirm_rate_delta: rateDelta(cur.confirm_rate, prev.confirm_rate),
+    signed_rate_delta: rateDelta(cur.signed_rate, prev.signed_rate),
   };
 }
 
@@ -2115,8 +2224,9 @@ function buildPeriodComparePlan(
 
 /**
  * COD 订单统计：按创建时间分桶折线数据 + 区间汇总。
- * 无效订单（cancelled）与拒绝签收（cod_refused）不计入订单数 / 销售额，
- * 但分别计入 invalid_count 与 refused_amount。
+ * 无效订单（cancelled）与拒绝签收（cod_refused）不计入有效订单数 / 销售额，
+ * 但分别计入 invalid_count 与 refused_amount，并计入 total_count。
+ * 确认率 =（已发货 + 已签收）/ 全部订单；签收率 = 已签收 / 全部订单。
  * 额外返回当前周期 vs 上一周期对比（日/周/月）。
  */
 ordersRoutes.get("/cod-stats", async (c) => {
@@ -2158,6 +2268,7 @@ ordersRoutes.get("/cod-stats", async (c) => {
   if (!regionId) {
     return c.json({ error: "请先选择地区" }, 400);
   }
+  const categoryId = c.req.query("category_id")?.trim();
 
   const productIds = parseCsvIds(c.req.query("product_ids"));
   const supabase = createServiceClient(c.env);
@@ -2167,7 +2278,9 @@ ordersRoutes.get("/cod-stats", async (c) => {
     filterProductIds = await resolveFilterProductIds(supabase, c, {
       productIds,
       regionId,
+      categoryId: categoryId || undefined,
       expandRegion: false,
+      expandCategory: false,
     });
   } catch (e) {
     return c.json(
@@ -2215,11 +2328,16 @@ ordersRoutes.get("/cod-stats", async (c) => {
     date_from: dateFromParsed.iso!,
     date_to: dateToParsed.iso!,
     summary: {
+      total_count: 0,
       order_count: 0,
       sales_amount: 0,
       invalid_count: 0,
       refused_count: 0,
       refused_amount: 0,
+      confirmed_count: 0,
+      signed_count: 0,
+      confirm_rate: null,
+      signed_rate: null,
     },
     series: buildEmptyBuckets(
       dateFromParsed.iso!,
@@ -2252,11 +2370,14 @@ ordersRoutes.get("/cod-stats", async (c) => {
   const rangeFromMs = new Date(dateFromParsed.iso!).getTime();
   const rangeToMs = new Date(dateToParsed.iso!).getTime();
 
+  let totalCount = 0;
   let orderCount = 0;
   let salesAmount = 0;
   let invalidCount = 0;
   let refusedCount = 0;
   let refusedAmount = 0;
+  let confirmedCount = 0;
+  let signedCount = 0;
 
   let from = 0;
   for (;;) {
@@ -2277,6 +2398,11 @@ ordersRoutes.get("/cod-stats", async (c) => {
       query = query.is("product.region_id", null);
     } else {
       query = query.eq("product.region_id", regionId);
+    }
+    if (categoryId === CATEGORY_UNSET) {
+      query = query.is("product.category_id", null);
+    } else if (categoryId) {
+      query = query.eq("product.category_id", categoryId);
     }
 
     const { data, error } = await query;
@@ -2305,6 +2431,19 @@ ordersRoutes.get("/cod-stats", async (c) => {
           : periodKey === periodPlan.previousKey
             ? previousSnap
             : null;
+      const confirmed = isConfirmedStatus(status);
+      const signed = isSignedStatus(status);
+
+      if (inSelectedRange) {
+        totalCount += 1;
+        if (confirmed) confirmedCount += 1;
+        if (signed) signedCount += 1;
+      }
+      if (periodTarget) {
+        periodTarget.total_count += 1;
+        if (confirmed) periodTarget.confirmed_count += 1;
+        if (signed) periodTarget.signed_count += 1;
+      }
 
       if (status === "cancelled") {
         if (inSelectedRange) invalidCount += 1;
@@ -2352,11 +2491,16 @@ ordersRoutes.get("/cod-stats", async (c) => {
     date_from: dateFromParsed.iso!,
     date_to: dateToParsed.iso!,
     summary: {
+      total_count: totalCount,
       order_count: orderCount,
       sales_amount: roundMoney(salesAmount),
       invalid_count: invalidCount,
       refused_count: refusedCount,
       refused_amount: roundMoney(refusedAmount),
+      confirmed_count: confirmedCount,
+      signed_count: signedCount,
+      confirm_rate: ratePct(confirmedCount, totalCount),
+      signed_rate: ratePct(signedCount, totalCount),
     },
     series: series.map((p) => ({
       ...p,
@@ -2374,6 +2518,7 @@ ordersRoutes.get("/finance-export/meta", async (c) => {
     ? statusRaw
     : "";
   const regionId = c.req.query("region_id")?.trim();
+  const categoryId = c.req.query("category_id")?.trim();
 
   const supabase = createServiceClient(c.env);
 
@@ -2395,6 +2540,13 @@ ordersRoutes.get("/finance-export/meta", async (c) => {
         productQuery = productQuery.is("region_id", null);
       } else {
         productQuery = productQuery.eq("region_id", regionId);
+      }
+    }
+    if (categoryId) {
+      if (categoryId === CATEGORY_UNSET) {
+        productQuery = productQuery.is("category_id", null);
+      } else {
+        productQuery = productQuery.eq("category_id", categoryId);
       }
     }
   } catch (e) {
@@ -2469,6 +2621,7 @@ ordersRoutes.post("/finance-export", async (c) => {
     product_ids?: unknown;
     owner_members?: unknown;
     region_id?: unknown;
+    category_id?: unknown;
     order_no?: unknown;
     order_nos?: unknown;
     customer_phone?: unknown;
@@ -2501,6 +2654,8 @@ ordersRoutes.post("/finance-export", async (c) => {
   const ownerMembers = parseCsvIds(body.owner_members);
   const regionId =
     typeof body.region_id === "string" ? body.region_id.trim() : "";
+  const categoryId =
+    typeof body.category_id === "string" ? body.category_id.trim() : "";
 
   if (ownerMembers.length > 0 && !isSuperAdmin(c)) {
     return c.json({ error: "仅管理员可按归属成员筛选导出" }, 403);
@@ -2513,6 +2668,7 @@ ordersRoutes.post("/finance-export", async (c) => {
     filterProductIds = await resolveFilterProductIds(supabase, c, {
       productIds,
       regionId: regionId || undefined,
+      categoryId: categoryId || undefined,
     });
   } catch (e) {
     return c.json(
@@ -3015,6 +3171,7 @@ ordersRoutes.post("/logistics-export", async (c) => {
     product_ids?: unknown;
     owner_members?: unknown;
     region_id?: unknown;
+    category_id?: unknown;
     order_no?: unknown;
     order_nos?: unknown;
     customer_phone?: unknown;
@@ -3040,6 +3197,8 @@ ordersRoutes.post("/logistics-export", async (c) => {
   const ownerMembers = parseCsvIds(body.owner_members);
   const regionId =
     typeof body.region_id === "string" ? body.region_id.trim() : "";
+  const categoryId =
+    typeof body.category_id === "string" ? body.category_id.trim() : "";
 
   if (ownerMembers.length > 0 && !isSuperAdmin(c)) {
     return c.json({ error: "仅管理员可按归属成员筛选导出" }, 403);
@@ -3052,6 +3211,7 @@ ordersRoutes.post("/logistics-export", async (c) => {
     filterProductIds = await resolveFilterProductIds(supabase, c, {
       productIds,
       regionId: regionId || undefined,
+      categoryId: categoryId || undefined,
     });
   } catch (e) {
     return c.json(
@@ -3132,6 +3292,7 @@ ordersRoutes.post("/full-export", async (c) => {
     date_to?: unknown;
     product_ids?: unknown;
     region_id?: unknown;
+    category_id?: unknown;
     order_no?: unknown;
     order_nos?: unknown;
     customer_phone?: unknown;
@@ -3146,6 +3307,8 @@ ordersRoutes.post("/full-export", async (c) => {
   const productIds = parseCsvIds(body.product_ids);
   const regionId =
     typeof body.region_id === "string" ? body.region_id.trim() : "";
+  const categoryId =
+    typeof body.category_id === "string" ? body.category_id.trim() : "";
 
   const supabase = createServiceClient(c.env);
 
@@ -3154,6 +3317,7 @@ ordersRoutes.post("/full-export", async (c) => {
     filterProductIds = await resolveFilterProductIds(supabase, c, {
       productIds,
       regionId: regionId || undefined,
+      categoryId: categoryId || undefined,
     });
   } catch (e) {
     return c.json(
@@ -3188,21 +3352,22 @@ ordersRoutes.post("/full-export", async (c) => {
     }
   >;
   const withCurrency = await attachOrderCurrency(supabase, rawRows);
+  const productIdsForLookup = withCurrency
+    .map((row) =>
+      typeof row.product_id === "string" ? row.product_id : "",
+    )
+    .filter(Boolean);
   const productOwnerLabels = await mapProductOwnerMemberLabels(
     supabase,
-    withCurrency
-      .map((row) =>
-        typeof row.product_id === "string" ? row.product_id : "",
-      )
-      .filter(Boolean),
+    productIdsForLookup,
+  );
+  const productCategoryLabels = await mapProductCategoryLabels(
+    supabase,
+    productIdsForLookup,
   );
   const giftLookup = await buildGiftPkgLookup(
     supabase,
-    withCurrency
-      .map((row) =>
-        typeof row.product_id === "string" ? row.product_id : "",
-      )
-      .filter(Boolean),
+    productIdsForLookup,
   );
 
   const rows = withCurrency.map((row) => {
@@ -3222,6 +3387,9 @@ ordersRoutes.post("/full-export", async (c) => {
       typeof row.product_id === "string" ? row.product_id : "";
     const ownerFromProduct = productId
       ? productOwnerLabels.get(productId) ?? ""
+      : "";
+    const productCategory = productId
+      ? productCategoryLabels.get(productId) ?? ""
       : "";
     const skuSnapshot = parseSkuSnapshot(row.sku_snapshot);
 
@@ -3243,6 +3411,7 @@ ordersRoutes.post("/full-export", async (c) => {
       shipping_address: asText(row.shipping_address),
       shipping_full: shippingFull,
       product_name: asText(row.product_name),
+      product_category: productCategory,
       package_name: asText(row.package_name),
       package_name_external: asText(row.package_name_external),
       sku_code:

@@ -785,6 +785,38 @@ export async function mapProductOwnerMemberLabels(
 
 }
 
+/** productId → 商品分类名称 */
+export async function mapProductCategoryLabels(
+  supabase: ServiceClient,
+  productIds: string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(productIds.filter(Boolean))];
+  const result = new Map<string, string>();
+  if (unique.length === 0) return result;
+
+  const { data, error } = await supabase
+    .from("products")
+    .select(
+      "id, category:product_categories!products_category_id_fkey(id, name)",
+    )
+    .in("id", unique);
+
+  if (error || !data) return result;
+
+  for (const row of data as Array<{
+    id?: unknown;
+    category?: { name?: unknown } | { name?: unknown }[] | null;
+  }>) {
+    if (typeof row.id !== "string") continue;
+    const cat = Array.isArray(row.category) ? row.category[0] : row.category;
+    const name =
+      cat && typeof cat.name === "string" ? cat.name.trim() : "";
+    if (name) result.set(row.id, name);
+  }
+
+  return result;
+}
+
 /** 把订单归属成员写成商品所属人；返回 orderId → label（仅有所属人时）。 */
 export async function persistOrderOwnerMembers(
   supabase: ServiceClient,

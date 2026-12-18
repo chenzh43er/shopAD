@@ -12,6 +12,11 @@ const DashboardPage = lazy(() =>
 const ProductsPage = lazy(() =>
   import("./pages/ProductsPage").then((m) => ({ default: m.ProductsPage })),
 );
+const ProductCategoriesPage = lazy(() =>
+  import("./pages/ProductCategoriesPage").then((m) => ({
+    default: m.ProductCategoriesPage,
+  })),
+);
 const ProductFormPage = lazy(() =>
   import("./pages/ProductFormPage").then((m) => ({
     default: m.ProductFormPage,
@@ -72,6 +77,10 @@ export default function App() {
           <Route element={<AdminLayout />}>
             <Route index element={<DashboardPage />} />
             <Route path="products" element={<ProductsPage />} />
+            <Route
+              path="products/categories"
+              element={<ProductCategoriesPage />}
+            />
             <Route path="products/new" element={<ProductFormPage />} />
             <Route path="products/:id/edit" element={<ProductFormPage />} />
             <Route

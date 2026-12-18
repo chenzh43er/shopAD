@@ -27,6 +27,7 @@ import {
   type OrderStatus,
   type Paginated,
   type PaymentType,
+  type ProductCategory,
   type ReviewStatus,
 } from "@shopad/shared";
 import { apiFetch } from "../lib/api";
@@ -266,6 +267,9 @@ export function OrdersPage() {
   const [regionId, setRegionId] = useState<string | undefined>();
   const [regions, setRegions] = useState<AddressLibrary[]>([]);
   const [regionsLoading, setRegionsLoading] = useState(false);
+  const [categoryId, setCategoryId] = useState<string | undefined>();
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [productIds, setProductIds] = useState<string[]>([]);
   const [filterProducts, setFilterProducts] = useState<
     Array<{ id: string; name: string }>
@@ -348,6 +352,7 @@ export function OrdersPage() {
     Array<{ id: string; name: string }>
   >([]);
   const [exportProductIds, setExportProductIds] = useState<string[]>([]);
+  const [exportCategoryId, setExportCategoryId] = useState<string | undefined>();
   const [exportColumnKeys, setExportColumnKeys] = useState<OrderExportColumnKey[]>(
     ALL_ORDER_EXPORT_COLUMN_KEYS,
   );
@@ -406,6 +411,7 @@ export function OrdersPage() {
     () =>
       JSON.stringify({
         regionId,
+        categoryId,
         productIds,
         dateRange: effectiveDateRange
           ? [
@@ -422,6 +428,7 @@ export function OrdersPage() {
       }),
     [
       regionId,
+      categoryId,
       productIds,
       effectiveDateRange,
       orderNo,
@@ -485,6 +492,9 @@ export function OrdersPage() {
       }
       if (productIds.length > 0) {
         params.set("product_ids", productIds.join(","));
+      }
+      if (categoryId) {
+        params.set("category_id", categoryId);
       }
 
       if (withCounts) {
@@ -659,6 +669,7 @@ export function OrdersPage() {
     showWaybillSearch,
     effectiveDateRange,
     regionId,
+    categoryId,
     productIds,
     sortOrder,
     countsKey,
@@ -707,7 +718,30 @@ export function OrdersPage() {
     };
   }, []);
 
-  /** 商品筛选项：有权限的商品；按当前地区收窄 */
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setCategoriesLoading(true);
+      try {
+        const res = await apiFetch<{ data: ProductCategory[] }>(
+          "/api/product-categories",
+        );
+        if (cancelled) return;
+        setCategories(res.data ?? []);
+      } catch (e) {
+        if (!cancelled) {
+          message.error(e instanceof Error ? e.message : "加载分类失败");
+        }
+      } finally {
+        if (!cancelled) setCategoriesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** 商品筛选项：有权限的商品；按当前地区/分类收窄 */
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -724,6 +758,7 @@ export function OrdersPage() {
           fields: "options",
           region_id: regionId,
         });
+        if (categoryId) params.set("category_id", categoryId);
         const res = await apiFetch<Paginated<{ id: string; name: string }>>(
           `/api/products?${params.toString()}`,
         );
@@ -750,7 +785,7 @@ export function OrdersPage() {
     return () => {
       cancelled = true;
     };
-  }, [regionId]);
+  }, [regionId, categoryId]);
 
   // 进入无效 COD 子路径时纠正到默认项
   useEffect(() => {
@@ -773,6 +808,7 @@ export function OrdersPage() {
     batchShippingOrderNos,
     dateRange,
     regionId,
+    categoryId,
     productIds,
   ]);
 
@@ -1405,8 +1441,47 @@ export function OrdersPage() {
   const resetExportModal = () => {
     setExportOpen(false);
     setExportProductIds([]);
+    setExportCategoryId(undefined);
     setExportColumnKeys(ALL_ORDER_EXPORT_COLUMN_KEYS);
   };
+
+  const loadExportProducts = useCallback(
+    async (opts: {
+      kind: "finance" | "logistics" | "orders";
+      categoryId?: string;
+    }) => {
+      setExportMetaLoading(true);
+      try {
+        const status =
+          opts.kind === "finance"
+            ? (filters.status ?? "")
+            : opts.kind === "logistics"
+              ? (exportOrderStatus ?? "cod_shipped")
+              : "cod_shipped";
+        const metaParams = new URLSearchParams();
+        if (status) metaParams.set("status", status);
+        if (regionId) metaParams.set("region_id", regionId);
+        if (opts.categoryId) metaParams.set("category_id", opts.categoryId);
+        const res = await apiFetch<{
+          products: Array<{ id: string; name: string }>;
+          owner_members: string[];
+        }>(`/api/orders/finance-export/meta?${metaParams.toString()}`);
+        const list = res.products ?? [];
+        setExportProducts(list);
+        setExportProductIds((prev) => {
+          if (prev.length === 0) return prev;
+          const allowed = new Set(list.map((p) => p.id));
+          const next = prev.filter((id) => allowed.has(id));
+          return next.length === prev.length ? prev : next;
+        });
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : "加载导出选项失败");
+      } finally {
+        setExportMetaLoading(false);
+      }
+    },
+    [filters.status, exportOrderStatus, regionId],
+  );
 
   const openExportModal = async (
     kind: "finance" | "logistics" | "orders",
@@ -1417,28 +1492,9 @@ export function OrdersPage() {
     setExportKind(kind);
     setExportOpen(true);
     setExportProductIds(productIds);
+    setExportCategoryId(categoryId);
     setExportColumnKeys(ALL_ORDER_EXPORT_COLUMN_KEYS);
-    setExportMetaLoading(true);
-    try {
-      const status =
-        kind === "finance"
-          ? (filters.status ?? "")
-          : kind === "logistics"
-            ? (exportOrderStatus ?? "cod_shipped")
-            : "cod_shipped";
-      const metaParams = new URLSearchParams();
-      if (status) metaParams.set("status", status);
-      if (regionId) metaParams.set("region_id", regionId);
-      const res = await apiFetch<{
-        products: Array<{ id: string; name: string }>;
-        owner_members: string[];
-      }>(`/api/orders/finance-export/meta?${metaParams.toString()}`);
-      setExportProducts(res.products ?? []);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : "加载导出选项失败");
-    } finally {
-      setExportMetaLoading(false);
-    }
+    await loadExportProducts({ kind, categoryId });
   };
 
   const submitExport = async () => {
@@ -1462,6 +1518,9 @@ export function OrdersPage() {
       };
       if (regionId) {
         payload.region_id = regionId;
+      }
+      if (exportCategoryId) {
+        payload.category_id = exportCategoryId;
       }
 
       // 沿用列表页当前筛选条件（日期 / 单号 / 电话 / 批量查询）
@@ -1977,6 +2036,25 @@ export function OrdersPage() {
             options={regions.map((r) => ({ value: r.id, label: r.name }))}
           />
           <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="全部分类"
+            loading={categoriesLoading}
+            style={{ width: 180 }}
+            value={categoryId}
+            onChange={(v) => {
+              setPage(1);
+              setStatusCounts(null);
+              lastCountsKeyRef.current = null;
+              setCategoryId(v);
+            }}
+            options={[
+              ...categories.map((c) => ({ value: c.id, label: c.name })),
+              { value: "__none__", label: "未设置分类" },
+            ]}
+          />
+          <Select
             mode="multiple"
             allowClear
             showSearch
@@ -1999,8 +2077,8 @@ export function OrdersPage() {
       </div>
       <p style={{ color: "#666", marginTop: -8, marginBottom: 12 }}>
         {isAllTab
-          ? "展示全部 COD 订单。支持按地区、商品、订单号、手机号筛选，或批量粘贴查询。"
-          : "货到付款订单须网站管理审核通过后，方可发货。可在左侧切换 COD 子状态，并按地区、商品筛选。"}
+          ? "展示全部 COD 订单。支持按地区、分类、商品、订单号、手机号筛选，或批量粘贴查询。"
+          : "货到付款订单须网站管理审核通过后，方可发货。可在左侧切换 COD 子状态，并按地区、分类、商品筛选。"}
       </p>
       <Tabs
         activeKey={activeCodTab}
@@ -2700,11 +2778,35 @@ export function OrdersPage() {
       >
         <p style={{ color: "#666", marginBottom: 12 }}>
           {exportKind === "finance"
-            ? "按当前列表筛选条件导出订单，列对齐财务系统模板（订单号 / 物流号 / 商品 / 下单时间 / 金额 / 归属成员 / 中文属性*数量 / 购买数量 / 状态）。可再按商品收窄。"
+            ? "按当前列表筛选条件导出订单，列对齐财务系统模板（订单号 / 物流号 / 商品 / 下单时间 / 金额 / 归属成员 / 中文属性*数量 / 购买数量 / 状态）。可再按分类、商品收窄。"
             : exportKind === "logistics"
-              ? "按当前列表筛选条件导出，对齐极兔物流模板；第 1 列为订单号，第 2 列为物流订单号（运单号）；电商订单号仍填系统订单号。无数据字段留空或填模板默认值。可再按商品收窄。"
-              : "按当前列表筛选条件导出 COD 订单；勾选需要导出的数据列，未勾选的列不会出现在 Excel 中。可再按商品收窄。"}
+              ? "按当前列表筛选条件导出，对齐极兔物流模板；第 1 列为订单号，第 2 列为物流订单号（运单号）；电商订单号仍填系统订单号。无数据字段留空或填模板默认值。可再按分类、商品收窄。"
+              : "按当前列表筛选条件导出 COD 订单；勾选需要导出的数据列，未勾选的列不会出现在 Excel 中。可再按分类、商品收窄。"}
         </p>
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ marginBottom: 6 }}>商品分类</div>
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder={
+              categoryId
+                ? "默认沿用列表已选分类，可再更改或清空"
+                : "不选则不按分类收窄"
+            }
+            loading={categoriesLoading}
+            value={exportCategoryId}
+            onChange={(v) => {
+              setExportCategoryId(v);
+              void loadExportProducts({ kind: exportKind, categoryId: v });
+            }}
+            style={{ width: "100%" }}
+            options={[
+              ...categories.map((c) => ({ value: c.id, label: c.name })),
+              { value: "__none__", label: "未设置分类" },
+            ]}
+          />
+        </div>
         <div>
           <div style={{ marginBottom: 6 }}>商品（可多选）</div>
           <Select

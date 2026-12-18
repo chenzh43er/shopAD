@@ -161,11 +161,11 @@ function actorFrom(c: { get: (k: keyof Variables) => string }) {
 }
 
 const PRODUCT_SELECT =
-  "*, region:address_libraries!products_region_id_fkey(id, name, remark), currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix), domain:domains!products_domain_id_fkey(id, host, name, remark)";
+  "*, region:address_libraries!products_region_id_fkey(id, name, remark), currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix), domain:domains!products_domain_id_fkey(id, host, name, remark), category:product_categories!products_category_id_fkey(id, name, remark)";
 
 /** 列表页：排除 description / gallery / detail / extra_html 等大字段 */
 const PRODUCT_LIST_SELECT =
-  "id, name, price, currency_id, domain_id, cover_url, status, link_suffix, title_external, facebook_pixel_id, google_conversion_id, google_label, kwai_pixel_id, sku_code, sku_display, packages_enabled, sales_count, weight, free_shipping, region_id, created_by, updated_by, created_at, updated_at, region:address_libraries!products_region_id_fkey(id, name, remark), currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix), domain:domains!products_domain_id_fkey(id, host, name, remark)";
+  "id, name, price, currency_id, domain_id, cover_url, status, link_suffix, title_external, facebook_pixel_id, facebook_access_token, google_conversion_id, google_label, kwai_pixel_id, sku_code, sku_display, packages_enabled, sales_count, weight, free_shipping, region_id, category_id, created_by, updated_by, created_at, updated_at, region:address_libraries!products_region_id_fkey(id, name, remark), currency:currencies!products_currency_id_fkey(id, code, name, name_zh, symbol, symbol_suffix), domain:domains!products_domain_id_fkey(id, host, name, remark), category:product_categories!products_category_id_fkey(id, name, remark)";
 
 /** 下拉/筛选项：仅 id + name */
 const PRODUCT_OPTIONS_SELECT = "id, name";
@@ -294,6 +294,33 @@ async function resolveDomainId(
   if (!data) return { ok: false, error: "所选域名不存在" };
   if (!data.enabled) return { ok: false, error: "所选域名已停用" };
   return { ok: true, domainId: id };
+}
+
+async function resolveCategoryId(
+  supabase: ReturnType<typeof createServiceClient>,
+  categoryId: unknown,
+): Promise<
+  { ok: true; categoryId: string | null } | { ok: false; error: string }
+> {
+  if (categoryId === undefined) {
+    return { ok: true, categoryId: null };
+  }
+  if (categoryId === null || categoryId === "") {
+    return { ok: true, categoryId: null };
+  }
+  if (typeof categoryId !== "string") {
+    return { ok: false, error: "分类无效" };
+  }
+  const id = categoryId.trim();
+  if (!id) return { ok: true, categoryId: null };
+  const { data, error } = await supabase
+    .from("product_categories")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  if (!data) return { ok: false, error: "所选分类不存在" };
+  return { ok: true, categoryId: id };
 }
 
 /** 校验并解析所属人列表；仅超级管理员可指定他人，可多名 */
@@ -431,6 +458,7 @@ productsRoutes.get("/", async (c) => {
   const q = c.req.query("q")?.trim();
   const status = c.req.query("status");
   const regionId = c.req.query("region_id")?.trim();
+  const categoryId = c.req.query("category_id")?.trim();
   const fields = (c.req.query("fields") ?? "list").trim().toLowerCase();
   const optionsOnly = fields === "options";
   const selectCols = optionsOnly
@@ -490,6 +518,11 @@ productsRoutes.get("/", async (c) => {
       }
     }
     query = query.eq("region_id", regionId);
+  }
+  if (categoryId === "__none__") {
+    query = query.is("category_id", null);
+  } else if (categoryId) {
+    query = query.eq("category_id", categoryId);
   }
 
   const { data, error, count } = await query;
@@ -663,6 +696,7 @@ productsRoutes.put("/:id/locales/:locale", async (c) => {
   };
   const localeTrackingChanged =
     body.facebook_pixel_id !== undefined ||
+    body.facebook_access_token !== undefined ||
     body.google_conversion_id !== undefined ||
     body.google_label !== undefined ||
     body.kwai_pixel_id !== undefined;
@@ -868,6 +902,7 @@ productsRoutes.post("/:id/copy", async (c) => {
     link_suffix: linkSuffix,
     title_external: source.title_external ?? null,
     facebook_pixel_id: source.facebook_pixel_id ?? null,
+    facebook_access_token: source.facebook_access_token ?? null,
     google_conversion_id: source.google_conversion_id ?? null,
     google_label: source.google_label ?? null,
     kwai_pixel_id: source.kwai_pixel_id ?? null,
@@ -887,6 +922,7 @@ productsRoutes.post("/:id/copy", async (c) => {
     region_id: source.region_id ?? null,
     currency_id: source.currency_id ?? null,
     domain_id: source.domain_id ?? null,
+    category_id: source.category_id ?? null,
     created_by: actor.id,
     updated_by: actor.id,
   };
@@ -1420,6 +1456,10 @@ productsRoutes.post("/", async (c) => {
   if (!domainResolved.ok) {
     return c.json({ error: domainResolved.error }, 400);
   }
+  const categoryResolved = await resolveCategoryId(supabase, body.category_id);
+  if (!categoryResolved.ok) {
+    return c.json({ error: categoryResolved.error }, 400);
+  }
 
   const ownerResolved = await resolveOwnerIds(supabase, {
     userId: c.get("userId"),
@@ -1454,6 +1494,7 @@ productsRoutes.post("/", async (c) => {
     link_suffix: linkSuffix || null,
     title_external: body.title_external?.trim() || null,
     facebook_pixel_id: body.facebook_pixel_id?.trim() || null,
+    facebook_access_token: body.facebook_access_token?.trim() || null,
     google_conversion_id: body.google_conversion_id?.trim() || null,
     google_label: body.google_label?.trim() || null,
     kwai_pixel_id: kwaiPixel.value,
@@ -1468,6 +1509,7 @@ productsRoutes.post("/", async (c) => {
     region_id: regionResolved.regionId,
     currency_id: currencyResolved.currencyId,
     domain_id: domainResolved.domainId,
+    category_id: categoryResolved.categoryId,
     created_by: actor.id,
     updated_by: actor.id,
   };
@@ -1602,6 +1644,9 @@ productsRoutes.put("/:id", async (c) => {
   if (body.facebook_pixel_id !== undefined) {
     patch.facebook_pixel_id = body.facebook_pixel_id?.trim() || null;
   }
+  if (body.facebook_access_token !== undefined) {
+    patch.facebook_access_token = body.facebook_access_token?.trim() || null;
+  }
   if (body.google_conversion_id !== undefined) {
     patch.google_conversion_id = body.google_conversion_id?.trim() || null;
   }
@@ -1675,6 +1720,9 @@ productsRoutes.put("/:id", async (c) => {
   if (body.domain_id !== undefined) {
     patch.domain_id = body.domain_id;
   }
+  if (body.category_id !== undefined) {
+    patch.category_id = body.category_id;
+  }
 
   const supabase = createServiceClient(c.env);
   try {
@@ -1746,6 +1794,17 @@ productsRoutes.put("/:id", async (c) => {
       return c.json({ error: domainResolved.error }, 400);
     }
     patch.domain_id = domainResolved.domainId;
+  }
+
+  if (body.category_id !== undefined) {
+    const categoryResolved = await resolveCategoryId(
+      supabase,
+      body.category_id,
+    );
+    if (!categoryResolved.ok) {
+      return c.json({ error: categoryResolved.error }, 400);
+    }
+    patch.category_id = categoryResolved.categoryId;
   }
 
   const { data: before } = await supabase
@@ -1878,21 +1937,28 @@ productsRoutes.put("/:id", async (c) => {
   });
 
   // 换域名时旧站 + 新站都要刷；只刷新域名会导致新站继续吐旧 pixel / 旧配置
-  const domainHosts = await resolveDomainHosts(supabase, [
+  const updatedRow = data as {
+    domain_id: string | null;
+    link_suffix: string | null;
+    domain?: { host?: string | null } | null;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const domainHosts = await resolveDomainHosts(supabase as any, [
     before.domain_id as string | null,
-    data.domain_id as string | null,
+    updatedRow.domain_id,
   ]);
   const revalidateOpts = {
     linkSuffixes: [
       before?.link_suffix as string | null,
-      data.link_suffix as string | null,
+      updatedRow.link_suffix,
     ],
-    hosts: [...domainHosts, hostFromProductDomain(data.domain)],
+    hosts: [...domainHosts, hostFromProductDomain(updatedRow.domain)],
   };
   // 域名 / 像素改动：保存前等失效，立刻对客生效；其它字段仍异步刷
   const trackingFieldsChanged =
     body.domain_id !== undefined ||
     body.facebook_pixel_id !== undefined ||
+    body.facebook_access_token !== undefined ||
     body.google_conversion_id !== undefined ||
     body.google_label !== undefined ||
     body.kwai_pixel_id !== undefined ||
@@ -1974,13 +2040,19 @@ productsRoutes.patch("/:id/status", async (c) => {
     remark: `状态: ${before.status ?? "—"} → ${body.status}`,
   });
 
-  const statusHosts = await resolveDomainHosts(supabase, [
+  const statusRow = data as {
+    domain_id: string | null;
+    link_suffix: string | null;
+    domain?: { host?: string | null } | null;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const statusHosts = await resolveDomainHosts(supabase as any, [
     before.domain_id as string | null,
-    data.domain_id as string | null,
+    statusRow.domain_id,
   ]);
   scheduleStorefrontRevalidate(c, {
-    linkSuffixes: [data.link_suffix as string | null],
-    hosts: [...statusHosts, hostFromProductDomain(data.domain)],
+    linkSuffixes: [statusRow.link_suffix],
+    hosts: [...statusHosts, hostFromProductDomain(statusRow.domain)],
   });
 
   return c.json(await withProductExtras(supabase, data));

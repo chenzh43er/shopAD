@@ -36,6 +36,7 @@ function resolveSelectedKey(
 
   if (pathname.startsWith("/cod")) return DEFAULT_COD_PATH;
   if (pathname.startsWith("/payments")) return "/payments";
+  if (pathname.startsWith("/products/categories")) return "/products/categories";
   if (pathname.startsWith("/products")) return "/products";
   if (pathname.startsWith("/shippers")) return "/shippers";
   if (pathname.startsWith("/address-regions")) return "/address-regions";
@@ -52,19 +53,34 @@ export function AdminLayout() {
   const { user, profile, isSuperAdmin, signOut } = useAuth();
   const stateFrom = (location.state as { from?: string } | null)?.from ?? null;
   const selected = resolveSelectedKey(location.pathname, stateFrom);
-  const [openKeys, setOpenKeys] = useState<string[]>(
-    location.pathname.startsWith("/cod") || isCodListPath(selected)
-      ? ["/cod"]
-      : [],
-  );
+  const [openKeys, setOpenKeys] = useState<string[]>(() => {
+    const keys: string[] = [];
+    if (location.pathname.startsWith("/cod") || isCodListPath(selected)) {
+      keys.push("/cod");
+    }
+    if (location.pathname.startsWith("/products")) {
+      keys.push("/products-menu");
+    }
+    return keys;
+  });
 
   const items = useMemo(() => {
     const base = [
       { key: "/", icon: <DashboardOutlined />, label: <Link to="/">概览</Link> },
       {
-        key: "/products",
+        key: "/products-menu",
         icon: <ShoppingOutlined />,
-        label: <Link to="/products">商品管理</Link>,
+        label: "商品管理",
+        children: [
+          {
+            key: "/products",
+            label: <Link to="/products">商品列表</Link>,
+          },
+          {
+            key: "/products/categories",
+            label: <Link to="/products/categories">分类管理</Link>,
+          },
+        ],
       },
       {
         key: "/cod",
@@ -152,6 +168,11 @@ export function AdminLayout() {
   useEffect(() => {
     if (location.pathname.startsWith("/cod") || isCodListPath(selected)) {
       setOpenKeys((prev) => (prev.includes("/cod") ? prev : [...prev, "/cod"]));
+    }
+    if (location.pathname.startsWith("/products")) {
+      setOpenKeys((prev) =>
+        prev.includes("/products-menu") ? prev : [...prev, "/products-menu"],
+      );
     }
   }, [location.pathname, selected]);
 

@@ -28,6 +28,7 @@ import {
   type Currency,
   type Domain,
   type Product,
+  type ProductCategory,
   type ProductLocale,
   type Profile,
 } from "@shopad/shared";
@@ -92,6 +93,7 @@ interface FormValues {
   link_suffix?: string;
   title_external?: string;
   facebook_pixel_id?: string;
+  facebook_access_token?: string;
   google_conversion_id?: string;
   google_label?: string;
   kwai_pixel_id?: string;
@@ -106,6 +108,7 @@ interface FormValues {
   region_id?: string | null;
   currency_id?: string | null;
   domain_id?: string | null;
+  category_id?: string | null;
   owner_ids?: string[];
 }
 
@@ -135,6 +138,8 @@ export function ProductFormPage() {
   const [currenciesLoading, setCurrenciesLoading] = useState(false);
   const [domains, setDomains] = useState<Domain[]>([]);
   const [domainsLoading, setDomainsLoading] = useState(false);
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [owners, setOwners] = useState<Profile[]>([]);
   const [ownersLoading, setOwnersLoading] = useState(false);
   const [contentLocale, setContentLocale] = useState<"default" | string>(
@@ -243,6 +248,29 @@ export function ProductFormPage() {
       cancelled = true;
     };
   }, [id, form]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setCategoriesLoading(true);
+      try {
+        const res = await apiFetch<{ data: ProductCategory[] }>(
+          "/api/product-categories",
+        );
+        if (cancelled) return;
+        setCategories(res.data ?? []);
+      } catch (e) {
+        if (!cancelled) {
+          message.error(e instanceof Error ? e.message : "加载分类失败");
+        }
+      } finally {
+        if (!cancelled) setCategoriesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -368,6 +396,7 @@ export function ProductFormPage() {
           link_suffix: data.link_suffix ?? undefined,
           title_external: data.title_external ?? undefined,
           facebook_pixel_id: data.facebook_pixel_id ?? undefined,
+          facebook_access_token: data.facebook_access_token ?? undefined,
           google_conversion_id: data.google_conversion_id ?? undefined,
           google_label: data.google_label ?? undefined,
           kwai_pixel_id: data.kwai_pixel_id ?? undefined,
@@ -381,6 +410,7 @@ export function ProductFormPage() {
           region_id: data.region_id ?? undefined,
           currency_id: data.currency_id ?? undefined,
           domain_id: data.domain_id ?? undefined,
+          category_id: data.category_id ?? undefined,
           owner_ids: data.owner_ids ?? data.owners?.map((o) => o.id) ?? [],
         });
         setCoverUrl(data.cover_url);
@@ -504,6 +534,7 @@ export function ProductFormPage() {
       link_suffix: suffix || null,
       title_external: values.title_external?.trim() || null,
       facebook_pixel_id: values.facebook_pixel_id?.trim() || null,
+      facebook_access_token: values.facebook_access_token?.trim() || null,
       google_conversion_id: values.google_conversion_id?.trim() || null,
       google_label: values.google_label?.trim() || null,
       kwai_pixel_id: normalizeKwaiPixelIdInput(values.kwai_pixel_id).value,
@@ -520,6 +551,7 @@ export function ProductFormPage() {
       region_id: values.region_id || null,
       currency_id: values.currency_id || null,
       domain_id: values.domain_id || null,
+      category_id: values.category_id || null,
       ...(isSuperAdmin ? { owner_ids: values.owner_ids ?? [] } : {}),
     };
   };
@@ -1031,6 +1063,32 @@ export function ProductFormPage() {
           }))}
         />
       </Form.Item>
+      <Form.Item
+        label="分类"
+        name="category_id"
+        extra={
+          categories.length === 0 && !categoriesLoading ? (
+            <span>
+              暂无分类，可到{" "}
+              <Link to="/products/categories">分类管理</Link> 新增；也可稍后选择
+            </span>
+          ) : (
+            "一个商品对应一个分类；可在分类管理中批量勾选归属"
+          )
+        }
+      >
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          loading={categoriesLoading}
+          placeholder="请选择分类（可选）"
+          options={categories.map((c) => ({
+            value: c.id,
+            label: c.name,
+          }))}
+        />
+      </Form.Item>
       <Form.Item label="商品标题(内部)" name="name">
         <Input maxLength={INPUT_LIMITS.name} placeholder="例如 九黑饼干" />
       </Form.Item>
@@ -1050,6 +1108,18 @@ export function ProductFormPage() {
             <Input
               maxLength={INPUT_LIMITS.mediumText}
               placeholder="请输入，多个用#隔开"
+            />
+          </Form.Item>
+        </Col>
+        <Col xs={24} md={12}>
+          <Form.Item
+            label="Facebook CAPI Token"
+            name="facebook_access_token"
+            extra="Conversions API 访问口令；每个像素口令不同，多个用 # 按像素顺序隔开（不填仅浏览器像素）"
+          >
+            <Input
+              maxLength={512}
+              placeholder="EAAB...（Events Manager → 设置 → 生成访问口令）"
             />
           </Form.Item>
         </Col>

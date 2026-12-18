@@ -17,6 +17,7 @@ export type OrdersExportRow = {
   shipping_address: string;
   shipping_full: string;
   product_name: string;
+  product_category: string;
   package_name: string;
   package_name_external: string;
   sku_code: string;
@@ -87,6 +88,7 @@ export const ORDER_EXPORT_COLUMNS: OrderExportColumn[] = [
   { key: "shipping_address", header: "收件地址信息", getValue: (r) => r.shipping_address },
   { key: "shipping_full", header: "收件完整地址", getValue: (r) => r.shipping_full, wide: true },
   { key: "product_name", header: "商品", getValue: (r) => r.product_name },
+  { key: "product_category", header: "商品分类", getValue: (r) => r.product_category },
   { key: "package_name", header: "套餐", getValue: (r) => r.package_name },
   { key: "package_name_external", header: "套餐外文名", getValue: (r) => r.package_name_external },
   { key: "sku_code", header: "中文属性码", getValue: (r) => r.sku_code },

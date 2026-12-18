@@ -19,6 +19,7 @@ const PRODUCT_FIELD_LABELS: Record<string, string> = {
   gallery_urls: "轮播图",
   detail_image_urls: "详情图",
   facebook_pixel_id: "Facebook 像素",
+  facebook_access_token: "Facebook CAPI Token",
   google_conversion_id: "Google 转化 ID",
   google_label: "Google Label",
   kwai_pixel_id: "Kwai 像素",
@@ -90,10 +91,20 @@ function formatGiftSnapshotBrief(value: unknown): string {
     .join("，") || "—";
 }
 
+function maskSecretBrief(value: unknown): string {
+  if (value === undefined || value === null || value === "") return "—";
+  const text = String(value);
+  if (text.length <= 8) return "已填写";
+  return `${text.slice(0, 4)}…${text.slice(-4)}（已脱敏）`;
+}
+
 export function summarizeFieldDiffs(diffs: AuditFieldDiff[]): string {
   if (diffs.length === 0) return "无字段差异";
   return diffs
     .map((d) => {
+      if (d.field === "facebook_access_token") {
+        return `${fieldLabelZh(d.field)}: ${maskSecretBrief(d.from)} → ${maskSecretBrief(d.to)}`;
+      }
       const from =
         d.field === "gift_snapshot"
           ? formatGiftSnapshotBrief(d.from)
@@ -576,6 +587,7 @@ const LOCALE_CONTENT_FIELDS = [
   "label",
   "title_external",
   "facebook_pixel_id",
+  "facebook_access_token",
   "google_conversion_id",
   "google_label",
   "kwai_pixel_id",

@@ -25,6 +25,7 @@ import type {
   CodOrderStatsResponse,
   CodStatsGranularity,
   CodStatsPeriodCompare,
+  ProductCategory,
 } from "@shopad/shared";
 import { CodStatsLineChart } from "../components/CodStatsLineChart";
 import { apiFetch } from "../lib/api";
@@ -39,18 +40,26 @@ const mondayOf = (d: Dayjs) => {
   return d.add(delta, "day").startOf("day");
 };
 
-/** 各粒度默认区间：日近 7 天、周近 12 周、月近 12 个月 */
+/** 各粒度默认区间：日近 7 天、周默认上周、月默认上个月 */
 function defaultRangeForGranularity(
   granularity: CodStatsGranularity,
 ): [Dayjs, Dayjs] {
-  const end = dayjs().endOf("day");
   if (granularity === "week") {
-    return [mondayOf(dayjs().subtract(11, "week")), end];
+    const thisMonday = mondayOf(dayjs());
+    const lastMonday = thisMonday.subtract(7, "day").startOf("day");
+    const lastSunday = thisMonday.subtract(1, "day").endOf("day");
+    return [lastMonday, lastSunday];
   }
   if (granularity === "month") {
-    return [dayjs().subtract(11, "month").startOf("month"), end];
+    const lastMonth = dayjs().subtract(1, "month");
+    return [lastMonth.startOf("month"), lastMonth.endOf("month")];
   }
-  return [dayjs().subtract(6, "day").startOf("day"), end];
+  return [dayjs().subtract(6, "day").startOf("day"), dayjs().endOf("day")];
+}
+
+function formatRate(value: number | null | undefined): string {
+  if (value == null) return "—";
+  return `${value.toFixed(1)}%`;
 }
 
 const DEFAULT_RANGE = (): [Dayjs, Dayjs] => defaultRangeForGranularity("day");
@@ -128,6 +137,7 @@ function CompareHint({
   previousTitle,
   precision = 0,
   showPct = true,
+  unit = "",
 }: {
   delta: number;
   pct: number | null;
@@ -135,6 +145,8 @@ function CompareHint({
   precision?: number;
   /** 无效/拒收等次要指标可只显示差值 */
   showPct?: boolean;
+  /** 差值单位，如比率用 % */
+  unit?: string;
 }) {
   let color = "#8c8c8c";
   let icon: ReactNode = <MinusOutlined />;
@@ -156,6 +168,7 @@ function CompareHint({
   return (
     <Text style={{ color, fontSize: 12 }}>
       {icon} 较{previousTitle} {formatSigned(delta, precision)}
+      {unit}
       {suffix}
     </Text>
   );
@@ -177,8 +190,8 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
       }
       style={{ marginBottom: 16 }}
     >
-      <Row gutter={[12, 12]}>
-        <Col xs={12} sm={8} md={6} lg={4}>
+      <Row gutter={8} wrap={false} className="cod-stats-metric-row">
+        <Col flex="1 1 0">
           <Statistic title="订单数" value={current.order_count} />
           <CompareHint
             delta={compare.order_count_delta}
@@ -189,7 +202,7 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
             {compare.previous_title} {previous.order_count}
           </div>
         </Col>
-        <Col xs={12} sm={8} md={6} lg={5}>
+        <Col flex="1 1 0">
           <Statistic
             title="销售额"
             value={current.sales_amount}
@@ -205,7 +218,47 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
             {compare.previous_title} {previous.sales_amount.toFixed(2)}
           </div>
         </Col>
-        <Col xs={12} sm={8} md={6} lg={5}>
+        <Col flex="1 1 0">
+          <Statistic title="确认率" value={formatRate(current.confirm_rate)} />
+          {compare.confirm_rate_delta == null ? (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              较{compare.previous_title} —
+            </Text>
+          ) : (
+            <CompareHint
+              delta={compare.confirm_rate_delta}
+              pct={null}
+              previousTitle={compare.previous_title}
+              precision={1}
+              showPct={false}
+              unit="%"
+            />
+          )}
+          <div className="cod-stats-today-yesterday">
+            {compare.previous_title} {formatRate(previous.confirm_rate)}
+          </div>
+        </Col>
+        <Col flex="1 1 0">
+          <Statistic title="签收率" value={formatRate(current.signed_rate)} />
+          {compare.signed_rate_delta == null ? (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              较{compare.previous_title} —
+            </Text>
+          ) : (
+            <CompareHint
+              delta={compare.signed_rate_delta}
+              pct={null}
+              previousTitle={compare.previous_title}
+              precision={1}
+              showPct={false}
+              unit="%"
+            />
+          )}
+          <div className="cod-stats-today-yesterday">
+            {compare.previous_title} {formatRate(previous.signed_rate)}
+          </div>
+        </Col>
+        <Col flex="1 1 0">
           <Statistic
             title="无效订单数"
             value={current.invalid_count}
@@ -221,7 +274,7 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
             {compare.previous_title} {previous.invalid_count}
           </div>
         </Col>
-        <Col xs={12} sm={8} md={6} lg={5}>
+        <Col flex="1 1 0">
           <Statistic
             title="拒绝签收数额"
             value={current.refused_amount}
@@ -239,7 +292,7 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
             {compare.previous_title} {previous.refused_amount.toFixed(2)}
           </div>
         </Col>
-        <Col xs={12} sm={8} md={6} lg={5}>
+        <Col flex="1 1 0">
           <Statistic
             title="拒绝签收单数"
             value={current.refused_count}
@@ -264,6 +317,9 @@ export function CodStatsPage() {
   const [regions, setRegions] = useState<AddressLibrary[]>([]);
   const [regionsLoading, setRegionsLoading] = useState(false);
   const [regionId, setRegionId] = useState<string | undefined>();
+  const [categoryId, setCategoryId] = useState<string | undefined>();
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [productIds, setProductIds] = useState<string[]>([]);
   const [filterProducts, setFilterProducts] = useState<
     Array<{ id: string; name: string }>
@@ -304,6 +360,29 @@ export function CodStatsPage() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    setCategoriesLoading(true);
+    void (async () => {
+      try {
+        const res = await apiFetch<{ data: ProductCategory[] }>(
+          "/api/product-categories",
+        );
+        if (cancelled) return;
+        setCategories(res.data ?? []);
+      } catch (e) {
+        if (!cancelled) {
+          message.error(e instanceof Error ? e.message : "加载分类失败");
+        }
+      } finally {
+        if (!cancelled) setCategoriesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!regionId) {
       setFilterProducts([]);
       setProductIds([]);
@@ -319,6 +398,7 @@ export function CodStatsPage() {
           fields: "options",
           region_id: regionId,
         });
+        if (categoryId) params.set("category_id", categoryId);
         const res = await apiFetch<{
           data: Array<{ id: string; name: string }>;
         }>(`/api/products?${params.toString()}`);
@@ -345,7 +425,7 @@ export function CodStatsPage() {
     return () => {
       cancelled = true;
     };
-  }, [regionId]);
+  }, [regionId, categoryId]);
 
   const load = useCallback(async () => {
     if (!regionId || !dateRange) {
@@ -366,6 +446,7 @@ export function CodStatsPage() {
         date_to: dateRange[1].toISOString(),
         tz_offset: String(new Date().getTimezoneOffset()),
       });
+      if (categoryId) params.set("category_id", categoryId);
       if (productIds.length > 0) {
         params.set("product_ids", productIds.join(","));
       }
@@ -379,7 +460,7 @@ export function CodStatsPage() {
     } finally {
       setLoading(false);
     }
-  }, [regionId, dateRange, granularity, productIds]);
+  }, [regionId, categoryId, dateRange, granularity, productIds]);
 
   useEffect(() => {
     void load();
@@ -421,6 +502,14 @@ export function CodStatsPage() {
     if (granularity === "week") {
       return [
         {
+          label: "上周",
+          value: defaultRangeForGranularity("week"),
+        },
+        {
+          label: "本周",
+          value: [mondayOf(dayjs()), dayjs().endOf("day")] as [Dayjs, Dayjs],
+        },
+        {
           label: "近8周",
           value: [
             mondayOf(dayjs().subtract(7, "week")),
@@ -429,18 +518,25 @@ export function CodStatsPage() {
         },
         {
           label: "近12周",
-          value: defaultRangeForGranularity("week"),
-        },
-        {
-          label: "近一年",
           value: [
-            dayjs().subtract(365, "day").startOf("day"),
+            mondayOf(dayjs().subtract(11, "week")),
             dayjs().endOf("day"),
           ] as [Dayjs, Dayjs],
         },
       ];
     }
     return [
+      {
+        label: "上个月",
+        value: defaultRangeForGranularity("month"),
+      },
+      {
+        label: "本月",
+        value: [dayjs().startOf("month"), dayjs().endOf("day")] as [
+          Dayjs,
+          Dayjs,
+        ],
+      },
       {
         label: "近3个月",
         value: [
@@ -454,10 +550,6 @@ export function CodStatsPage() {
           dayjs().subtract(5, "month").startOf("month"),
           dayjs().endOf("day"),
         ] as [Dayjs, Dayjs],
-      },
-      {
-        label: "近12个月",
-        value: defaultRangeForGranularity("month"),
       },
     ];
   }, [granularity]);
@@ -491,6 +583,20 @@ export function CodStatsPage() {
             options={regions.map((r) => ({ value: r.id, label: r.name }))}
           />
           <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="全部分类"
+            loading={categoriesLoading}
+            style={{ width: 180 }}
+            value={categoryId}
+            onChange={(v) => setCategoryId(v)}
+            options={[
+              ...categories.map((c) => ({ value: c.id, label: c.name })),
+              { value: "__none__", label: "未设置分类" },
+            ]}
+          />
+          <Select
             mode="multiple"
             allowClear
             showSearch
@@ -510,7 +616,8 @@ export function CodStatsPage() {
       </div>
 
       <p style={{ color: "#666", marginTop: -8, marginBottom: 12 }}>
-        按订单创建时间统计有效订单数与销售额；无效订单与拒绝签收不计入二者，另单独展示。
+        按订单创建时间统计。确认率 =（已发货 + 已签收）/ 全部订单；签收率 = 已签收 /
+        全部订单。有效订单数与销售额不含无效、拒绝签收。
       </p>
 
       <Card size="small" style={{ marginBottom: 16 }}>
@@ -554,8 +661,8 @@ export function CodStatsPage() {
             {granularity === "day"
               ? "最长 31 天，默认近 7 天"
               : granularity === "week"
-                ? "仅近一年，默认近 12 周"
-                : "最长 12 个月，默认近 12 个月"}
+                ? "仅近一年，默认上周"
+                : "最长 12 个月，默认上个月"}
           </Text>
         </Space>
       </Card>
@@ -568,13 +675,18 @@ export function CodStatsPage() {
         <Title level={5} style={{ margin: "0 0 12px" }}>
           筛选区间汇总
         </Title>
-        <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
-          <Col xs={12} sm={8} md={6} lg={4}>
+        <Row
+          gutter={8}
+          wrap={false}
+          className="cod-stats-metric-row"
+          style={{ marginBottom: 16 }}
+        >
+          <Col flex="1 1 0">
             <Card size="small">
               <Statistic title="订单数" value={summary?.order_count ?? 0} />
             </Card>
           </Col>
-          <Col xs={12} sm={8} md={6} lg={5}>
+          <Col flex="1 1 0">
             <Card size="small">
               <Statistic
                 title="销售额"
@@ -583,7 +695,23 @@ export function CodStatsPage() {
               />
             </Card>
           </Col>
-          <Col xs={12} sm={8} md={6} lg={5}>
+          <Col flex="1 1 0">
+            <Card size="small">
+              <Statistic
+                title="确认率"
+                value={formatRate(summary?.confirm_rate)}
+              />
+            </Card>
+          </Col>
+          <Col flex="1 1 0">
+            <Card size="small">
+              <Statistic
+                title="签收率"
+                value={formatRate(summary?.signed_rate)}
+              />
+            </Card>
+          </Col>
+          <Col flex="1 1 0">
             <Card size="small">
               <Statistic
                 title="无效订单数"
@@ -592,7 +720,7 @@ export function CodStatsPage() {
               />
             </Card>
           </Col>
-          <Col xs={12} sm={8} md={6} lg={5}>
+          <Col flex="1 1 0">
             <Card size="small">
               <Statistic
                 title="拒绝签收数额"
@@ -602,7 +730,7 @@ export function CodStatsPage() {
               />
             </Card>
           </Col>
-          <Col xs={12} sm={8} md={6} lg={5}>
+          <Col flex="1 1 0">
             <Card size="small">
               <Statistic
                 title="拒绝签收单数"

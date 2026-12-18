@@ -467,6 +467,29 @@ a {
   border-bottom: none;
 }
 
+.cod-stats-metric-row {
+  flex-wrap: nowrap !important;
+}
+
+.cod-stats-metric-row > .ant-col {
+  min-width: 0;
+}
+
+.cod-stats-metric-row .ant-statistic-title {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cod-stats-metric-row .ant-statistic-content {
+  font-size: 20px;
+}
+
+.cod-stats-metric-row .ant-card {
+  height: 100%;
+}
+
 .cod-stats-today-card {
   border-color: #91caff !important;
   background: linear-gradient(180deg, #f0f7ff 0%, #fff 48%);

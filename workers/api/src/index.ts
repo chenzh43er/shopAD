@@ -14,6 +14,7 @@ import { shippersRoutes } from "./routes/shippers";
 import { addressLibrariesRoutes } from "./routes/addressLibraries";
 import { currenciesRoutes } from "./routes/currencies";
 import { domainsRoutes } from "./routes/domains";
+import { productCategoriesRoutes } from "./routes/productCategories";
 import { employeesRoutes, meRoutes } from "./routes/employees";
 import { isRedisEnabled } from "./lib/redis";
 import type { Env, Variables } from "./types";
@@ -90,6 +91,7 @@ api.route("/shippers", shippersRoutes);
 api.route("/address-libraries", addressLibrariesRoutes);
 api.route("/currencies", currenciesRoutes);
 api.route("/domains", domainsRoutes);
+api.route("/product-categories", productCategoriesRoutes);
 api.route("/uploads", uploadsRoutes);
 
 app.route("/api", api);
