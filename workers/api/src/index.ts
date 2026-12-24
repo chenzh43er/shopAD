@@ -16,6 +16,10 @@ import { currenciesRoutes } from "./routes/currencies";
 import { domainsRoutes } from "./routes/domains";
 import { productCategoriesRoutes } from "./routes/productCategories";
 import { employeesRoutes, meRoutes } from "./routes/employees";
+import {
+  registerPublicWhatsappRoutes,
+  whatsappRoutes,
+} from "./routes/whatsapp";
 import { isRedisEnabled } from "./lib/redis";
 import type { Env, Variables } from "./types";
 
@@ -74,6 +78,8 @@ app.get("/api/health", (c) =>
 
 // 公开查单：无需员工 Token（须挂在鉴权 /api 之前）
 registerPublicOrderRoutes(app);
+// 公开读当前 WhatsApp 号码（前台商城确认页用）
+registerPublicWhatsappRoutes(app);
 
 // 银行 webhook：公开入口，使用 URL token 校验（须挂在鉴权 /api 之前）
 app.route("/api/webhooks", webhookRoutes);
@@ -93,6 +99,7 @@ api.route("/currencies", currenciesRoutes);
 api.route("/domains", domainsRoutes);
 api.route("/product-categories", productCategoriesRoutes);
 api.route("/uploads", uploadsRoutes);
+api.route("/whatsapp", whatsappRoutes);
 
 app.route("/api", api);
 

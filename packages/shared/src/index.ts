@@ -201,11 +201,12 @@ export function isReviewStatus(value: unknown): value is ReviewStatus {
   );
 }
 
-export const USER_ROLES = ["super_admin", "employee"] as const;
+export const USER_ROLES = ["super_admin", "supervisor", "employee"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
   super_admin: "超级管理员",
+  supervisor: "主管",
   employee: "员工",
 };
 
@@ -225,6 +226,23 @@ export function normalizeUserRole(value: unknown): UserRole | null {
 
 export function isSuperAdmin(role: string | null | undefined): boolean {
   return normalizeUserRole(role) === "super_admin";
+}
+
+export function isSupervisor(role: string | null | undefined): boolean {
+  return normalizeUserRole(role) === "supervisor";
+}
+
+/** 可查看全部订单（超级管理员 / 主管） */
+export function canViewAllOrders(role: string | null | undefined): boolean {
+  const normalized = normalizeUserRole(role);
+  return normalized === "super_admin" || normalized === "supervisor";
+}
+
+/** 可查看全部商品链接（超级管理员 / 主管） */
+export function canViewAllProductLinks(
+  role: string | null | undefined,
+): boolean {
+  return canViewAllOrders(role);
 }
 
 export interface Profile {
@@ -457,6 +475,7 @@ export type UpsertProductLocaleInput = {
   label?: string | null;
   title_external?: string | null;
   facebook_pixel_id?: string | null;
+  facebook_access_token?: string | null;
   google_conversion_id?: string | null;
   google_label?: string | null;
   kwai_pixel_id?: string | null;
@@ -802,6 +821,8 @@ export interface Order {
     Currency,
     "id" | "code" | "name" | "name_zh" | "symbol" | "symbol_suffix"
   > | null;
+  /** 当前登录人是否可编辑该订单（主管查看他人订单时为 false） */
+  can_edit?: boolean;
 }
 
 export type AuditEntityType = "order" | "product";
@@ -1103,8 +1124,12 @@ export interface CodStatsSeriesPoint {
   bucket: string;
   /** 展示标签 */
   label: string;
-  /** 有效订单数（不含无效、拒绝签收） */
+  /** 全部订单数（含无效、拒绝签收）；与 total_count 同值 */
   order_count: number;
+  /** 无效订单数（cancelled），仅用于 tooltip 拆分 */
+  invalid_count: number;
+  /** 拒绝签收订单数（cod_refused），仅用于 tooltip 拆分 */
+  refused_count: number;
   /** 有效销售额（不含无效、拒绝签收） */
   sales_amount: number;
 }
@@ -1113,7 +1138,7 @@ export interface CodStatsSeriesPoint {
 export interface CodStatsSummary {
   /** 全部订单数（含无效、拒绝签收） */
   total_count: number;
-  /** 有效订单数（不含 cancelled / cod_refused） */
+  /** 全部订单数（含 cancelled / cod_refused）；与 total_count 同值 */
   order_count: number;
   /** 有效销售额 */
   sales_amount: number;
@@ -1415,4 +1440,58 @@ export function normalizeKwaiPixelIdInput(raw?: string | null): {
     value: ids.length > 0 ? ids.join("#") : null,
     invalid,
   };
+}
+
+/** WhatsApp 发送号码池（牛信云 NX 后台 62 开头号码） */
+export interface WhatsappNumber {
+  id: string;
+  /** 纯数字国际格式，如 6281977900502 */
+  phone: string;
+  /** 备注名，如 NusaGlobal / 老号 */
+  label: string | null;
+  /** 地区（预留，本期不参与筛选） */
+  region_id: string | null;
+  /** 当前是否用于发送模板与建联；全局唯一 */
+  is_active: boolean;
+  /** 最近一次设为当前号码的时间 */
+  activated_at: string | null;
+  /** 当前计费月（YYYY-MM），用于 1000 条免费额度参考 */
+  monthly_period: string | null;
+  /** 本月人工填写的已发送条数 */
+  monthly_used: number;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateWhatsappNumberInput {
+  phone: string;
+  label?: string | null;
+  region_id?: string | null;
+  monthly_used?: number;
+  note?: string | null;
+}
+
+export interface UpdateWhatsappNumberInput {
+  label?: string | null;
+  monthly_used?: number;
+  note?: string | null;
+}
+
+/** WhatsApp 发送记录（模板/建联） */
+export interface WhatsappMessage {
+  id: string;
+  /** 发送号码（快照） */
+  phone: string;
+  recipient_phone: string | null;
+  order_no: string | null;
+  template: string | null;
+  source: string | null;
+  /** 计费月 YYYY-MM */
+  period: string;
+  /** 发送后该号码当月累计条数 */
+  monthly_seq: number | null;
+  /** 是否超出 1000 条免费额度 */
+  billable: boolean;
+  created_at: string;
 }

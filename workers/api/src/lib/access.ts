@@ -151,6 +151,31 @@ export function isSuperAdmin(c: AppContext): boolean {
 
 }
 
+export function isSupervisor(c: AppContext): boolean {
+
+  return c.get("userRole") === "supervisor";
+
+}
+
+/** 商品与订单全局读写权限，不授予员工管理等系统权限。 */
+export function canManageAllProductsAndOrders(c: AppContext): boolean {
+  return isSuperAdmin(c) || isSupervisor(c);
+}
+
+/** 可读取全部订单（超级管理员 / 主管） */
+export function canViewAllOrders(c: AppContext): boolean {
+
+  return isSuperAdmin(c) || isSupervisor(c);
+
+}
+
+/** 可读取全部商品链接（超级管理员 / 主管） */
+export function canViewAllProductLinks(c: AppContext): boolean {
+
+  return canViewAllOrders(c);
+
+}
+
 
 
 /** Load region ids assigned to current employee (empty => no regions). */
@@ -163,7 +188,7 @@ export async function listAllowedRegionIds(
 
 ): Promise<string[] | "all"> {
 
-  if (isSuperAdmin(c)) return "all";
+  if (canManageAllProductsAndOrders(c)) return "all";
 
   const userId = c.get("userId");
   const cached = await readRegionScope(c.env, userId);
@@ -191,7 +216,7 @@ export async function assertRegionAccess(
 
 ): Promise<{ ok: true } | { ok: false; error: string }> {
 
-  if (isSuperAdmin(c)) return { ok: true };
+  if (canManageAllProductsAndOrders(c)) return { ok: true };
 
   if (!regionId) {
 
@@ -225,7 +250,7 @@ export async function listOwnedProductIds(
 
 ): Promise<string[] | "all"> {
 
-  if (isSuperAdmin(c)) return "all";
+  if (canManageAllProductsAndOrders(c)) return "all";
 
   const { data, error } = await supabase
 
@@ -259,7 +284,7 @@ export async function listAccessibleProductIds(
 
 ): Promise<string[] | "all"> {
 
-  if (isSuperAdmin(c)) return "all";
+  if (canManageAllProductsAndOrders(c)) return "all";
 
 
 
@@ -341,6 +366,24 @@ export async function listAccessibleProductIds(
 
 }
 
+/**
+ * 读取范围：主管 / 超管可读全部商品；员工仍按所属人 × 地区收窄。
+ * 仅用于列表、统计、导出等读操作，写操作继续使用 listAccessibleProductIds。
+ */
+export async function listReadableProductIds(
+
+  supabase: ServiceClient,
+
+  c: AppContext,
+
+): Promise<string[] | "all"> {
+
+  if (canViewAllProductLinks(c)) return "all";
+
+  return listAccessibleProductIds(supabase, c);
+
+}
+
 
 
 /**
@@ -365,7 +408,7 @@ export async function scopeProductsByOwner(
 
 ): Promise<{ ok: true; query: any } | { ok: false; empty: true }> {
 
-  const accessible = await listAccessibleProductIds(supabase, c);
+  const accessible = await listReadableProductIds(supabase, c);
 
   if (accessible === "all") return { ok: true, query };
 
@@ -409,7 +452,7 @@ export async function assertProductAccess(
 
   if (!data) return { ok: false, status: 404, error: "商品不存在" };
 
-  if (isSuperAdmin(c)) return { ok: true, created_by: data.created_by };
+  if (canManageAllProductsAndOrders(c)) return { ok: true, created_by: data.created_by };
 
 
 
@@ -467,7 +510,7 @@ export async function assertOrderAccess(
 
 ): Promise<{ ok: true } | { ok: false; status: 403 | 404; error: string }> {
 
-  if (isSuperAdmin(c)) return { ok: true };
+  if (canManageAllProductsAndOrders(c)) return { ok: true };
 
   if (!order.product_id) {
 
@@ -484,6 +527,46 @@ export async function assertOrderAccess(
   }
 
   return { ok: true };
+
+}
+
+/** 当前登录人能否编辑该订单对应商品（写权限）；主管可编辑全部订单。 */
+export async function canManageOrderProduct(
+
+  supabase: ServiceClient,
+
+  productId: string | null,
+
+  c: AppContext,
+
+): Promise<boolean> {
+
+  if (canManageAllProductsAndOrders(c)) return true;
+
+  if (!productId) return false;
+
+  const accessible = await listAccessibleProductIds(supabase, c);
+
+  if (accessible === "all") return true;
+
+  return accessible.includes(productId);
+
+}
+
+/** 读权限：主管 / 超管可查看全部订单；其他角色沿用写权限范围。 */
+export async function assertOrderReadAccess(
+
+  supabase: ServiceClient,
+
+  order: { id: string; product_id: string | null },
+
+  c: AppContext,
+
+): Promise<{ ok: true } | { ok: false; status: 403 | 404; error: string }> {
+
+  if (canViewAllOrders(c)) return { ok: true };
+
+  return assertOrderAccess(supabase, order, c);
 
 }
 
@@ -511,7 +594,7 @@ export async function createOrderAccessChecker(
 
 ): Promise<OrderAccessChecker> {
 
-  if (isSuperAdmin(c)) {
+  if (canManageAllProductsAndOrders(c)) {
 
     return { check: () => ({ ok: true }) };
 
@@ -569,7 +652,7 @@ export async function applyOrderOwnerScope(
 
 ): Promise<{ ok: true; query: any } | { ok: false; empty: true }> {
 
-  const accessible = await listAccessibleProductIds(supabase, c);
+  const accessible = await listReadableProductIds(supabase, c);
 
   if (accessible === "all") return { ok: true, query };
 

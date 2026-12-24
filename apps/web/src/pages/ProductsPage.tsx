@@ -17,6 +17,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   PRODUCT_STATUS_LABELS,
   defaultPathPrefixForRegion,
+  isSupervisor,
   type AddressLibrary,
   type Paginated,
   type Product,
@@ -28,6 +29,7 @@ import { pickDefaultRegionId } from "../lib/defaultRegion";
 import { INPUT_LIMITS } from "../lib/inputLimits";
 import { productNewPath } from "../lib/productsPaths";
 import { formatActor } from "../components/AuditLogPanel";
+import { useAuth } from "../auth/AuthContext";
 
 const statusColor: Record<ProductStatus, string> = {
   draft: "default",
@@ -45,6 +47,8 @@ const ACTIVE_STATUS_OPTIONS = (
 
 /** 筛选未设置地区的商品 */
 const REGION_UNSET = "__none__";
+/** 全部地区（主管 / 超管查看全部商品链接） */
+const ALL_REGIONS = "__all__";
 /** 筛选未设置分类的商品 */
 const CATEGORY_UNSET = "__none__";
 
@@ -59,14 +63,19 @@ function buildProductUrl(product: Product): string | null {
 
 export function ProductsPage() {
   const navigate = useNavigate();
+  const { profile, isSuperAdmin } = useAuth();
+  /** 可跨地区查看全部商品链接：超管 + 主管 */
+  const canViewAllRegions = isSuperAdmin || isSupervisor(profile?.role);
   const [searchParams, setSearchParams] = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<ListTab>("active");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<ProductStatus | undefined>();
-  const [regionId, setRegionId] = useState<string | undefined>(
-    () => searchParams.get("region_id") ?? undefined,
-  );
+  const [regionId, setRegionId] = useState<string | undefined>(() => {
+    const fromUrl = searchParams.get("region_id") ?? undefined;
+    if (fromUrl === ALL_REGIONS && !canViewAllRegions) return undefined;
+    return fromUrl;
+  });
   const [categoryId, setCategoryId] = useState<string | undefined>(
     () => searchParams.get("category_id") ?? undefined,
   );
@@ -93,8 +102,10 @@ export function ProductsPage() {
       const params = new URLSearchParams({
         page: String(page),
         pageSize: String(pageSize),
-        region_id: regionId,
       });
+      if (regionId !== ALL_REGIONS) {
+        params.set("region_id", regionId);
+      }
       if (q.trim()) params.set("q", q.trim());
       if (categoryId) params.set("category_id", categoryId);
       if (isDeletedTab) {
@@ -140,7 +151,12 @@ export function ProductsPage() {
         const list = res.data ?? [];
         setRegions(list);
         setRegionId((prev) => {
-          if (prev && (prev === REGION_UNSET || list.some((r) => r.id === prev))) {
+          if (
+            prev &&
+            (prev === REGION_UNSET ||
+              (prev === ALL_REGIONS && canViewAllRegions) ||
+              list.some((r) => r.id === prev))
+          ) {
             return prev;
           }
           return pickDefaultRegionId(list);
@@ -156,7 +172,7 @@ export function ProductsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canViewAllRegions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -187,73 +203,86 @@ export function ProductsPage() {
       key: "actions",
       width: 260,
       fixed: "left",
-      render: (_, record) => (
-        <Space wrap>
-          <Button
-            size="small"
-            onClick={() => navigate(`/products/${record.id}/edit`)}
-          >
-            编辑
-          </Button>
-          <Button
-            size="small"
-            onClick={async () => {
-              const url = buildProductUrl(record);
-              if (!url) {
-                message.warning("请先配置域名和链接后缀");
-                return;
-              }
-              try {
-                await navigator.clipboard.writeText(url);
-                message.success("已复制产品链接");
-              } catch {
-                message.error("复制失败");
-              }
-            }}
-          >
-            复制链接
-          </Button>
-          {isDeletedTab ? (
+      render: (_, record) => {
+        const canManage =
+          isSuperAdmin ||
+          isSupervisor(profile?.role) ||
+          (record.owner_ids ?? []).includes(profile?.id ?? "");
+        return (
+          <Space wrap>
+            {canManage ? (
+              <Button
+                size="small"
+                onClick={() => navigate(`/products/${record.id}/edit`)}
+              >
+                编辑
+              </Button>
+            ) : (
+              <Tag>只读</Tag>
+            )}
             <Button
               size="small"
-              type="primary"
               onClick={async () => {
+                const url = buildProductUrl(record);
+                if (!url) {
+                  message.warning("请先配置域名和链接后缀");
+                  return;
+                }
                 try {
-                  await apiFetch(`/api/products/${record.id}/status`, {
-                    method: "PATCH",
-                    body: JSON.stringify({ status: "on_sale" }),
-                  });
-                  message.success("已恢复并上架");
-                  void load();
-                } catch (e) {
-                  message.error(e instanceof Error ? e.message : "操作失败");
+                  await navigator.clipboard.writeText(url);
+                  message.success("已复制产品链接");
+                } catch {
+                  message.error("复制失败");
                 }
               }}
             >
-              恢复
+              复制链接
             </Button>
-          ) : (
-            <Popconfirm
-              title="确认删除该商品？"
-              onConfirm={async () => {
-                try {
-                  await apiFetch(`/api/products/${record.id}`, {
-                    method: "DELETE",
-                  });
-                  message.success("已删除");
-                  void load();
-                } catch (e) {
-                  message.error(e instanceof Error ? e.message : "删除失败");
-                }
-              }}
-            >
-              <Button size="small" danger>
-                删除
+            {canManage && isDeletedTab ? (
+              <Button
+                size="small"
+                type="primary"
+                onClick={async () => {
+                  try {
+                    await apiFetch(`/api/products/${record.id}/status`, {
+                      method: "PATCH",
+                      body: JSON.stringify({ status: "on_sale" }),
+                    });
+                    message.success("已恢复并上架");
+                    void load();
+                  } catch (e) {
+                    message.error(e instanceof Error ? e.message : "操作失败");
+                  }
+                }}
+              >
+                恢复
               </Button>
-            </Popconfirm>
-          )}
-        </Space>
-      ),
+            ) : null}
+            {canManage && !isDeletedTab ? (
+              <Popconfirm
+                title="确认删除该商品？"
+                onConfirm={async () => {
+                  try {
+                    await apiFetch(`/api/products/${record.id}`, {
+                      method: "DELETE",
+                    });
+                    message.success("已删除");
+                    void load();
+                  } catch (e) {
+                    message.error(
+                      e instanceof Error ? e.message : "删除失败",
+                    );
+                  }
+                }}
+              >
+                <Button size="small" danger>
+                  删除
+                </Button>
+              </Popconfirm>
+            ) : null}
+          </Space>
+        );
+      },
     },
     {
       title: "封面",
@@ -340,13 +369,13 @@ export function ProductsPage() {
         {!isDeletedTab && (
           <Button
             type="primary"
-            onClick={() =>
-              navigate(
-                productNewPath(
-                  regionId && regionId !== REGION_UNSET ? regionId : undefined,
-                ),
-              )
-            }
+            onClick={() => {
+              const newRegionId =
+                regionId && regionId !== REGION_UNSET && regionId !== ALL_REGIONS
+                  ? regionId
+                  : undefined;
+              navigate(productNewPath(newRegionId));
+            }}
           >
             新建商品
           </Button>
@@ -412,6 +441,9 @@ export function ProductsPage() {
             );
           }}
           options={[
+            ...(canViewAllRegions
+              ? [{ value: ALL_REGIONS, label: "全部地区" }]
+              : []),
             ...regions.map((r) => ({ value: r.id, label: r.name })),
             { value: REGION_UNSET, label: "未设置地区" },
           ]}

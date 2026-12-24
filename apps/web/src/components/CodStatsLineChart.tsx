@@ -36,16 +36,34 @@ function formatSales(value: number): string {
  */
 export function CodStatsLineChart({ series, height = 320 }: Props) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  // 图例可点选：默认两条都显示，至少保留一条
+  const [visible, setVisible] = useState({ orders: true, sales: true });
+  const showOrders = visible.orders;
+  const showSales = visible.sales;
+
+  const toggleSeries = (key: "orders" | "sales") => {
+    setVisible((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      if (!next.orders && !next.sales) return prev;
+      return next;
+    });
+  };
 
   const chart = useMemo(() => {
-    const innerW = VIEW_W - PAD.left - PAD.right;
+    const padLeft = showOrders ? PAD.left : 16;
+    const padRight = showSales ? PAD.right : 16;
+    const innerW = VIEW_W - padLeft - padRight;
     const innerH = height - PAD.top - PAD.bottom;
     const n = Math.max(series.length, 1);
-    const maxOrders = niceMax(Math.max(...series.map((p) => p.order_count), 0));
-    const maxSales = niceMax(Math.max(...series.map((p) => p.sales_amount), 0));
+    const maxOrders = showOrders
+      ? niceMax(Math.max(...series.map((p) => p.order_count), 0))
+      : 1;
+    const maxSales = showSales
+      ? niceMax(Math.max(...series.map((p) => p.sales_amount), 0))
+      : 1;
 
     const xAt = (i: number) =>
-      PAD.left + (n === 1 ? innerW / 2 : (i / (n - 1)) * innerW);
+      padLeft + (n === 1 ? innerW / 2 : (i / (n - 1)) * innerW);
     const yOrders = (v: number) =>
       PAD.top + innerH - (v / maxOrders) * innerH;
     const ySales = (v: number) =>
@@ -74,6 +92,8 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
     return {
       innerW,
       innerH,
+      padLeft,
+      padRight,
       xAt,
       yOrders,
       ySales,
@@ -83,7 +103,7 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
       salesTicks,
       labelStep,
     };
-  }, [series, height]);
+  }, [series, height, showOrders, showSales]);
 
   const hover = hoverIndex != null ? series[hoverIndex] : null;
   const tipLeftPct =
@@ -109,8 +129,8 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
           {chart.orderTicks.map((t, i) => (
             <line
               key={`g-${i}`}
-              x1={PAD.left}
-              x2={VIEW_W - PAD.right}
+              x1={chart.padLeft}
+              x2={VIEW_W - chart.padRight}
               y1={t.y}
               y2={t.y}
               stroke="#e8e8e8"
@@ -118,31 +138,35 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
             />
           ))}
 
-          {chart.orderTicks.map((t, i) => (
-            <text
-              key={`lo-${i}`}
-              x={PAD.left - 8}
-              y={t.y + 4}
-              textAnchor="end"
-              fontSize={11}
-              fill="#1677ff"
-            >
-              {Math.round(t.value)}
-            </text>
-          ))}
+          {showOrders
+            ? chart.orderTicks.map((t, i) => (
+                <text
+                  key={`lo-${i}`}
+                  x={chart.padLeft - 8}
+                  y={t.y + 4}
+                  textAnchor="end"
+                  fontSize={11}
+                  fill="#1677ff"
+                >
+                  {Math.round(t.value)}
+                </text>
+              ))
+            : null}
 
-          {chart.salesTicks.map((t, i) => (
-            <text
-              key={`rs-${i}`}
-              x={VIEW_W - PAD.right + 8}
-              y={t.y + 4}
-              textAnchor="start"
-              fontSize={11}
-              fill="#fa8c16"
-            >
-              {formatAxisAmount(t.value)}
-            </text>
-          ))}
+          {showSales
+            ? chart.salesTicks.map((t, i) => (
+                <text
+                  key={`rs-${i}`}
+                  x={VIEW_W - chart.padRight + 8}
+                  y={t.y + 4}
+                  textAnchor="start"
+                  fontSize={11}
+                  fill="#fa8c16"
+                >
+                  {formatAxisAmount(t.value)}
+                </text>
+              ))
+            : null}
 
           {series.map((p, i) =>
             i % chart.labelStep === 0 || i === series.length - 1 ? (
@@ -159,37 +183,45 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
             ) : null,
           )}
 
-          <path
-            d={chart.orderPath}
-            fill="none"
-            stroke="#1677ff"
-            strokeWidth={2.25}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          />
-          <path
-            d={chart.salesPath}
-            fill="none"
-            stroke="#fa8c16"
-            strokeWidth={2.25}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          />
+          {showOrders ? (
+            <path
+              d={chart.orderPath}
+              fill="none"
+              stroke="#1677ff"
+              strokeWidth={2.25}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          ) : null}
+          {showSales ? (
+            <path
+              d={chart.salesPath}
+              fill="none"
+              stroke="#fa8c16"
+              strokeWidth={2.25}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          ) : null}
 
           {series.map((p, i) => (
             <g key={p.bucket}>
-              <circle
-                cx={chart.xAt(i)}
-                cy={chart.yOrders(p.order_count)}
-                r={hoverIndex === i ? 4.5 : 3}
-                fill="#1677ff"
-              />
-              <circle
-                cx={chart.xAt(i)}
-                cy={chart.ySales(p.sales_amount)}
-                r={hoverIndex === i ? 4.5 : 3}
-                fill="#fa8c16"
-              />
+              {showOrders ? (
+                <circle
+                  cx={chart.xAt(i)}
+                  cy={chart.yOrders(p.order_count)}
+                  r={hoverIndex === i ? 4.5 : 3}
+                  fill="#1677ff"
+                />
+              ) : null}
+              {showSales ? (
+                <circle
+                  cx={chart.xAt(i)}
+                  cy={chart.ySales(p.sales_amount)}
+                  r={hoverIndex === i ? 4.5 : 3}
+                  fill="#fa8c16"
+                />
+              ) : null}
               <rect
                 x={
                   chart.xAt(i) -
@@ -222,21 +254,45 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
             style={{ left: `${tipLeftPct}%` }}
           >
             <div className="cod-stats-chart-tooltip-title">{hover.label}</div>
-            <div className="cod-stats-chart-tooltip-row is-orders">
-              <span>订单数</span>
-              <strong>{hover.order_count}</strong>
-            </div>
-            <div className="cod-stats-chart-tooltip-row is-sales">
-              <span>销售额</span>
-              <strong>{formatSales(hover.sales_amount)}</strong>
-            </div>
+            {showOrders ? (
+              <div className="cod-stats-chart-tooltip-row is-orders">
+                <span>订单数</span>
+                <strong>{hover.order_count}</strong>
+              </div>
+            ) : null}
+            {showOrders &&
+            (hover.invalid_count > 0 || hover.refused_count > 0) ? (
+              <div className="cod-stats-chart-tooltip-sub">
+                含无效 {hover.invalid_count} · 拒收 {hover.refused_count}
+              </div>
+            ) : null}
+            {showSales ? (
+              <div className="cod-stats-chart-tooltip-row is-sales">
+                <span>销售额</span>
+                <strong>{formatSales(hover.sales_amount)}</strong>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
 
       <div className="cod-stats-chart-legend">
-        <span className="cod-stats-legend-item is-orders">订单数</span>
-        <span className="cod-stats-legend-item is-sales">销售额</span>
+        <button
+          type="button"
+          className={`cod-stats-legend-item is-orders${showOrders ? "" : " is-off"}`}
+          aria-pressed={showOrders}
+          onClick={() => toggleSeries("orders")}
+        >
+          订单数
+        </button>
+        <button
+          type="button"
+          className={`cod-stats-legend-item is-sales${showSales ? "" : " is-off"}`}
+          aria-pressed={showSales}
+          onClick={() => toggleSeries("sales")}
+        >
+          销售额
+        </button>
       </div>
     </div>
   );

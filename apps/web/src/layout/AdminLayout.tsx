@@ -12,9 +12,10 @@ import {
   LinkOutlined,
   WalletOutlined,
   LineChartOutlined,
+  WhatsAppOutlined,
 } from "@ant-design/icons";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { USER_ROLE_LABELS } from "@shopad/shared";
+import { USER_ROLE_LABELS, isSupervisor } from "@shopad/shared";
 import { useAuth } from "../auth/AuthContext";
 import { COD_MENU_PATHS, getOrdersListFrom, isCodListPath } from "../lib/listNav";
 
@@ -43,6 +44,7 @@ function resolveSelectedKey(
   if (pathname.startsWith("/currencies")) return "/currencies";
   if (pathname.startsWith("/domains")) return "/domains";
   if (pathname.startsWith("/employees")) return "/employees";
+  if (pathname.startsWith("/whatsapp")) return "/whatsapp";
   if (pathname === "/") return "/";
   return "";
 }
@@ -136,7 +138,13 @@ export function AdminLayout() {
     if (!isSuperAdmin) return base;
 
     return [
-      ...base,
+      base[0],
+      {
+        key: "/whatsapp",
+        icon: <WhatsAppOutlined />,
+        label: <Link to="/whatsapp">WhatsApp管理</Link>,
+      },
+      ...base.slice(1),
       {
         key: "/employees",
         icon: <TeamOutlined />,
@@ -215,7 +223,13 @@ export function AdminLayout() {
           }}
         >
           <Tag
-            color={isSuperAdmin ? "gold" : "processing"}
+            color={
+              isSuperAdmin
+                ? "gold"
+                : isSupervisor(profile?.role)
+                  ? "purple"
+                  : "processing"
+            }
             style={{ margin: 0, borderRadius: 6, fontWeight: 500 }}
           >
             {roleLabel}

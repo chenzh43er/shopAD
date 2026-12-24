@@ -28,7 +28,9 @@ import {
   assertRegionAccess,
   attachProductOwners,
   attachProductOwnersOne,
+  canViewAllProductLinks,
   isSuperAdmin,
+  isSupervisor,
   listAllowedRegionIds,
   scopeProductsByOwner,
   syncProductOwners,
@@ -393,8 +395,9 @@ async function resolveOwnerIds(
       if (!normalizeUserRole(row.role)) {
         return { ok: false, error: "所属人账号无效" };
       }
-      if (normalizeUserRole(row.role) !== "employee") {
-        return { ok: false, error: "所属人只能选择员工" };
+      const ownerRole = normalizeUserRole(row.role);
+      if (ownerRole !== "employee" && ownerRole !== "supervisor") {
+        return { ok: false, error: "所属人只能选择员工或主管" };
       }
     }
     return { ok: true, ownerIds: ids };
@@ -410,8 +413,8 @@ async function resolveOwnerIds(
     }
     const role = normalizeUserRole(row.role);
     if (!role) return { ok: false, error: "所属人账号无效" };
-    if (role !== "employee") {
-      return { ok: false, error: "所属人只能选择员工" };
+    if (role !== "employee" && role !== "supervisor") {
+      return { ok: false, error: "所属人只能选择员工或主管" };
     }
   }
   return { ok: true, ownerIds: ids };
@@ -504,7 +507,7 @@ productsRoutes.get("/", async (c) => {
   if (regionId === "__none__") {
     query = query.is("region_id", null);
   } else if (regionId) {
-    if (!isSuperAdmin(c)) {
+    if (!canViewAllProductLinks(c)) {
       try {
         const allowed = await listAllowedRegionIds(supabase, c);
         if (allowed !== "all" && !allowed.includes(regionId)) {
@@ -550,15 +553,20 @@ productsRoutes.get("/", async (c) => {
     "updated_by",
   ]);
   const withOwners = await attachProductOwners(supabase, withActors);
-  const rows = withOwners.map((row) =>
-    coerceProductListFields({
+  const supervisorView = isSupervisor(c);
+  const viewerId = c.get("userId");
+  const rows = withOwners.map((row) => {
+    const ownerIds = (row as { owner_ids?: string[] }).owner_ids ?? [];
+    const maskSecrets = supervisorView && !ownerIds.includes(viewerId);
+    return coerceProductListFields({
       ...row,
       extra_html: [],
       description_entries: [],
       gallery_urls: [],
       detail_image_urls: [],
-    }),
-  );
+      ...(maskSecrets ? { facebook_access_token: null } : {}),
+    });
+  });
 
   return c.json({
     data: rows,

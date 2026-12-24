@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Alert,
   Button,
   Descriptions,
   Form,
@@ -362,6 +363,8 @@ export function OrderDetailPage() {
     order.status === "awaiting_confirm" ||
     order.status === "awaiting_shipment";
   const canRevert = canRevertCodOrder(paymentType, order.status);
+  /** 主管查看非本人商品订单时为只读；不存在该字段（旧接口）按可编辑处理 */
+  const canEdit = order.can_edit !== false;
   const productAmount = (() => {
     const amount = Number(order.product_amount ?? order.item_value);
     if (Number.isFinite(amount) && amount >= 0) {
@@ -383,7 +386,7 @@ export function OrderDetailPage() {
       <div className="page-header">
         <h1>订单详情</h1>
         <Space>
-          {canRevert ? (
+          {canEdit && canRevert ? (
             <Button
               loading={saving}
               onClick={() => {
@@ -417,14 +420,27 @@ export function OrderDetailPage() {
               恢复上一步
             </Button>
           ) : null}
-          <Button type="primary" onClick={() => setEditOpen(true)}>
-            编辑订单
-          </Button>
+          {canEdit ? (
+            <Button type="primary" onClick={() => setEditOpen(true)}>
+              编辑订单
+            </Button>
+          ) : (
+            <Tag color="default">只读</Tag>
+          )}
           <Button>
             <Link to={backPath}>返回列表</Link>
           </Button>
         </Space>
       </div>
+
+      {!canEdit ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="只读查看：该订单所属商品不在你的负责范围内，可查看详情与操作日志，不能编辑、备注或流转状态。"
+        />
+      ) : null}
 
       <Descriptions bordered column={{ xs: 1, sm: 2 }} size="middle">
         <Descriptions.Item label="订单号">{order.order_no}</Descriptions.Item>
@@ -599,7 +615,7 @@ export function OrderDetailPage() {
       {paymentType === "cod" ? (
         <>
           <h2 style={{ marginTop: 28, fontSize: 16 }}>货到付款审核</h2>
-          {needsReview ? (
+          {needsReview && canEdit ? (
             <Space>
               <Button
                 type="primary"
@@ -649,7 +665,7 @@ export function OrderDetailPage() {
         </>
       ) : null}
 
-      {canConfirm ? (
+      {canConfirm && canEdit ? (
         <>
           <h2 style={{ marginTop: 28, fontSize: 16 }}>确认</h2>
           <div
@@ -700,7 +716,7 @@ export function OrderDetailPage() {
         </>
       ) : null}
 
-      {canShip ? (
+      {canShip && canEdit ? (
         <>
           <h2 style={{ marginTop: 28, fontSize: 16 }}>发货</h2>
           <div
@@ -737,7 +753,7 @@ export function OrderDetailPage() {
         </>
       ) : null}
 
-      {canConfirmReceive ? (
+      {canConfirmReceive && canEdit ? (
         <>
           <h2 style={{ marginTop: 28, fontSize: 16 }}>签收结果</h2>
           <Space wrap style={{ marginBottom: 16 }}>
@@ -774,9 +790,11 @@ export function OrderDetailPage() {
           onChange={(e) => setRemark(e.target.value)}
           maxLength={INPUT_LIMITS.remark}
           showCount
+          disabled={!canEdit}
           style={{ maxWidth: 560 }}
         />
         <Button
+          disabled={!canEdit}
           loading={saving}
           onClick={async () => {
             setSaving(true);

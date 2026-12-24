@@ -8,7 +8,7 @@ import type {
 } from "@shopad/shared";
 import { buildAddressLocaleNames, translateAddressPath } from "@shopad/shared";
 import { createServiceClient } from "../lib/supabase";
-import { isSuperAdmin, listAllowedRegionIds } from "../lib/access";
+import { isSuperAdmin, isSupervisor, listAllowedRegionIds } from "../lib/access";
 import {
   clearAddressLocaleNames,
   deleteAddressLibraryLocale,
@@ -497,7 +497,7 @@ addressLibrariesRoutes.get("/", async (c) => {
     .select("*")
     .order("updated_at", { ascending: false });
 
-  if (!isSuperAdmin(c)) {
+  if (!isSuperAdmin(c) && !isSupervisor(c)) {
     try {
       const allowed = await listAllowedRegionIds(supabase, c);
       if (allowed !== "all") {

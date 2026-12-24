@@ -58,7 +58,7 @@ function validateEmployeeRegionIds(
   if (role === "super_admin") return { ok: true };
   const required = opts?.required ?? false;
   if (required && (!regionIds || regionIds.length === 0)) {
-    return { ok: false, error: "员工须至少分配一个地区" };
+    return { ok: false, error: "员工/主管须至少分配一个地区" };
   }
   return { ok: true };
 }
@@ -126,7 +126,7 @@ async function updateProfileCompat(
   if (/profiles_role_check|check constraint|role/i.test(basic.error.message)) {
     return {
       error:
-        "数据库角色约束未更新。请先在 Supabase 执行迁移 20260724010000_roles_and_employees.sql",
+        "数据库角色约束未更新。请先在 Supabase 执行最新角色迁移（20261223020000_supervisor_role.sql）",
     };
   }
 
@@ -322,7 +322,7 @@ employeesRoutes.post("/", async (c) => {
       user_metadata: {
         display_name: displayName ?? email.split("@")[0],
         role,
-        region_ids: role === "employee" ? (regionIds ?? []) : [],
+        region_ids: role === "super_admin" ? [] : (regionIds ?? []),
       },
     });
 
@@ -351,7 +351,7 @@ employeesRoutes.post("/", async (c) => {
   }
 
   let savedRegionIds: string[] = [];
-  if (role === "employee" && regionIds && regionIds.length > 0) {
+  if (role !== "super_admin" && regionIds && regionIds.length > 0) {
     const synced = await syncProfileRegions(
       supabase,
       created.user.id,
@@ -398,7 +398,7 @@ employeesRoutes.patch("/:id", async (c) => {
   if (id === c.get("userId") && body.is_active === false) {
     return c.json({ error: "不能停用自己的账号" }, 400);
   }
-  if (id === c.get("userId") && body.role === "employee") {
+  if (id === c.get("userId") && body.role !== undefined && body.role !== "super_admin") {
     return c.json({ error: "不能降低自己的权限" }, 400);
   }
 
@@ -428,12 +428,12 @@ employeesRoutes.patch("/:id", async (c) => {
 
   if (parsedRegionIds !== null) {
     const regionCheck = validateEmployeeRegionIds(nextRole, parsedRegionIds, {
-      required: nextRole === "employee",
+      required: nextRole !== "super_admin",
     });
     if (!regionCheck.ok) {
       return c.json({ error: regionCheck.error }, 400);
     }
-  } else if (nextRole === "employee") {
+  } else if (nextRole !== "super_admin") {
     const existingRegions = await loadProfileRegionIds(supabase, [id]);
     const current = existingRegions.get(id) ?? [];
     const regionCheck = validateEmployeeRegionIds(nextRole, current, {

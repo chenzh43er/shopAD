@@ -29,6 +29,7 @@ import {
 } from "@ant-design/icons";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { isSupervisor } from "@shopad/shared";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -180,6 +181,7 @@ const MODULES: ModuleCard[] = [
 
 export function DashboardPage() {
   const { isSuperAdmin, profile } = useAuth();
+  const isSupervisorRole = isSupervisor(profile?.role);
   const modules = MODULES.filter((m) => !m.superAdminOnly || isSuperAdmin);
   const displayName = profile?.display_name || profile?.email || "管理员";
 
@@ -202,8 +204,10 @@ export function DashboardPage() {
             <Tag color="processing">仅处理 COD 订单</Tag>
             <Tag color="cyan">多地区 / 多语言</Tag>
             <Tag color="green">银行收款绑定</Tag>
-            <Tag color={isSuperAdmin ? "gold" : "blue"}>
-              {isSuperAdmin ? "超级管理员" : "员工"}
+            <Tag
+              color={isSuperAdmin ? "gold" : isSupervisorRole ? "purple" : "blue"}
+            >
+              {isSuperAdmin ? "超级管理员" : isSupervisorRole ? "主管" : "员工"}
             </Tag>
             <Tag>Cloudflare + Supabase</Tag>
           </Space>
@@ -521,7 +525,7 @@ export function DashboardPage() {
                       <li>
                         <Link to="/employees">员工管理</Link>
                         ：创建员工账号、分配地区权限与角色（超级管理员 /
-                        员工）、启用/停用、重置密码或删除账号。地区权限为硬约束：员工只能操作已分配地区的商品与订单。
+                        主管 / 员工）、启用/停用、重置密码或删除账号。地区权限为硬约束：员工与主管只能操作已分配地区的商品与订单。
                       </li>
                       <li>
                         在 COD 列表勾选订单后可「强制流转状态」；在{" "}
@@ -542,6 +546,10 @@ export function DashboardPage() {
                   <Text strong>员工</Text>
                   ：可管理已分配地区内的商品与 COD
                   订单全流程（审核、确认、发货、签收、转无效/恢复上一步、导出），以及收款记录的查看、备注、绑定与导出；商品所属人锁定为本人，不可改他人。
+                </li>
+                <li>
+                  <Text strong>主管</Text>
+                  ：写权限与员工一致，仅能操作已分配地区内、本人所属商品的订单（审核、确认、发货、签收、转无效/恢复上一步）；额外可跨地区查看并导出全部订单与全部商品链接，他人商品订单为只读，不能编辑、备注或流转。
                 </li>
                 <li>
                   <Text strong>超级管理员</Text>

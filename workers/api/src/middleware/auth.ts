@@ -85,7 +85,7 @@ async function setCachedAuth(
   await cacheSetJson(env, RedisKeys.auth(tokenHash), value, AUTH_CACHE_TTL_SEC);
 }
 
-/** Authenticated staff: super_admin or employee */
+/** Authenticated staff: super_admin / supervisor / employee */
 export const requireStaff = createMiddleware<{
   Bindings: Env;
   Variables: Variables;
@@ -158,7 +158,7 @@ export const requireStaff = createMiddleware<{
     return c.json(
       {
         error:
-          "账号未授权访问后台（请确认已执行角色迁移，并将 profiles.role 设为 super_admin 或 employee）",
+          "账号未授权访问后台（请确认已执行角色迁移，并将 profiles.role 设为 super_admin、supervisor 或 employee）",
       },
       403,
     );

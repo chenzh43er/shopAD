@@ -146,7 +146,15 @@ export function EmployeesPage() {
       dataIndex: "role",
       width: 120,
       render: (role: UserRole) => (
-        <Tag color={role === "super_admin" ? "gold" : "blue"}>
+        <Tag
+          color={
+            role === "super_admin"
+              ? "gold"
+              : role === "supervisor"
+                ? "purple"
+                : "blue"
+          }
+        >
           {USER_ROLE_LABELS[role] ?? role}
         </Tag>
       ),
@@ -327,6 +335,7 @@ export function EmployeesPage() {
             <Select
               options={[
                 { value: "employee", label: USER_ROLE_LABELS.employee },
+                { value: "supervisor", label: USER_ROLE_LABELS.supervisor },
                 { value: "super_admin", label: USER_ROLE_LABELS.super_admin },
               ]}
             />
@@ -343,7 +352,7 @@ export function EmployeesPage() {
                   message: "请至少选择一个地区",
                 },
               ]}
-              extra="员工仅能查看与操作已分配地区的商品和订单"
+              extra="员工/主管仅能操作已分配地区的商品；主管可额外查看全部订单与商品链接"
             >
               <Select
                 mode="multiple"
@@ -409,6 +418,7 @@ export function EmployeesPage() {
               disabled={editing?.id === user?.id}
               options={[
                 { value: "employee", label: USER_ROLE_LABELS.employee },
+                { value: "supervisor", label: USER_ROLE_LABELS.supervisor },
                 { value: "super_admin", label: USER_ROLE_LABELS.super_admin },
               ]}
             />
@@ -425,7 +435,7 @@ export function EmployeesPage() {
                   message: "请至少选择一个地区",
                 },
               ]}
-              extra="员工仅能查看与操作已分配地区的商品和订单"
+              extra="员工/主管仅能操作已分配地区的商品；主管可额外查看全部订单与商品链接"
             >
               <Select
                 mode="multiple"

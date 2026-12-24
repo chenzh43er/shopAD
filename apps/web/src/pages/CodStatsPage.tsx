@@ -27,9 +27,11 @@ import type {
   CodStatsPeriodCompare,
   ProductCategory,
 } from "@shopad/shared";
+import { isSupervisor } from "@shopad/shared";
 import { CodStatsLineChart } from "../components/CodStatsLineChart";
 import { apiFetch } from "../lib/api";
 import { pickDefaultRegionId } from "../lib/defaultRegion";
+import { useAuth } from "../auth/AuthContext";
 
 const { RangePicker } = DatePicker;
 const { Text, Title } = Typography;
@@ -314,6 +316,9 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
 }
 
 export function CodStatsPage() {
+  const { isSuperAdmin, profile } = useAuth();
+  /** 与订单页一致：仅超管/主管可按员工筛选，员工带 owner_members 会被后端 403 */
+  const canViewAll = isSuperAdmin || isSupervisor(profile?.role);
   const [regions, setRegions] = useState<AddressLibrary[]>([]);
   const [regionsLoading, setRegionsLoading] = useState(false);
   const [regionId, setRegionId] = useState<string | undefined>();
@@ -325,6 +330,8 @@ export function CodStatsPage() {
     Array<{ id: string; name: string }>
   >([]);
   const [filterProductsLoading, setFilterProductsLoading] = useState(false);
+  const [ownerMemberOptions, setOwnerMemberOptions] = useState<string[]>([]);
+  const [ownerMembers, setOwnerMembers] = useState<string[]>([]);
 
   const [granularity, setGranularity] = useState<CodStatsGranularity>("day");
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs] | null>(
@@ -381,6 +388,29 @@ export function CodStatsPage() {
       cancelled = true;
     };
   }, []);
+
+  // 员工（归属成员）筛选项：超管拿到全部姓名，员工只有自己
+  useEffect(() => {
+    if (!canViewAll) {
+      setOwnerMemberOptions([]);
+      setOwnerMembers([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch<{ owner_members: string[] }>(
+          "/api/orders/owner-member-options",
+        );
+        if (!cancelled) setOwnerMemberOptions(res.owner_members ?? []);
+      } catch {
+        if (!cancelled) setOwnerMemberOptions([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canViewAll]);
 
   useEffect(() => {
     if (!regionId) {
@@ -450,6 +480,9 @@ export function CodStatsPage() {
       if (productIds.length > 0) {
         params.set("product_ids", productIds.join(","));
       }
+      if (ownerMembers.length > 0) {
+        params.set("owner_members", ownerMembers.join(","));
+      }
       const res = await apiFetch<CodOrderStatsResponse>(
         `/api/orders/cod-stats?${params.toString()}`,
         { timeoutMs: 60_000 },
@@ -460,7 +493,7 @@ export function CodStatsPage() {
     } finally {
       setLoading(false);
     }
-  }, [regionId, categoryId, dateRange, granularity, productIds]);
+  }, [regionId, categoryId, dateRange, granularity, productIds, ownerMembers]);
 
   useEffect(() => {
     void load();
@@ -612,12 +645,29 @@ export function CodStatsPage() {
               label: p.name,
             }))}
           />
+          {canViewAll ? (
+            <Select
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="全部员工"
+              maxTagCount="responsive"
+              style={{ minWidth: 180, maxWidth: 320 }}
+              value={ownerMembers}
+              onChange={(names: string[]) => setOwnerMembers(names)}
+              options={ownerMemberOptions.map((name) => ({
+                value: name,
+                label: name,
+              }))}
+            />
+          ) : null}
         </Space>
       </div>
 
       <p style={{ color: "#666", marginTop: -8, marginBottom: 12 }}>
         按订单创建时间统计。确认率 =（已发货 + 已签收）/ 全部订单；签收率 = 已签收 /
-        全部订单。有效订单数与销售额不含无效、拒绝签收。
+        全部订单。订单数含全部订单（含无效、拒绝签收）；销售额不含无效、拒绝签收。
       </p>
 
       <Card size="small" style={{ marginBottom: 16 }}>
@@ -746,7 +796,7 @@ export function CodStatsPage() {
           title="趋势（按创建时间）"
           extra={
             <Text type="secondary">
-              左轴订单数 · 右轴销售额
+              左轴订单数 · 右轴销售额 · 点图例切换
             </Text>
           }
         >

@@ -303,7 +303,13 @@ export function ProductFormPage() {
       try {
         const res = await apiFetch<{ data: Profile[] }>("/api/employees");
         if (cancelled) return;
-        setOwners(res.data.filter((p) => p.is_active && p.role === "employee"));
+        setOwners(
+          res.data.filter(
+            (p) =>
+              p.is_active &&
+              (p.role === "employee" || p.role === "supervisor"),
+          ),
+        );
       } catch (e) {
         if (!cancelled) {
           message.error(e instanceof Error ? e.message : "加载员工列表失败");
@@ -949,14 +955,14 @@ export function ProductFormPage() {
               message: "请至少选择一名所属人",
             },
           ]}
-          extra="可多选；被指定的员工可管理此商品及关联订单"
+          extra="可多选；被指定的员工/主管可管理此商品及关联订单"
         >
           <Select
             mode="multiple"
             showSearch
             optionFilterProp="label"
             loading={ownersLoading}
-            placeholder="请选择所属员工（可多选）"
+            placeholder="请选择所属员工/主管（可多选）"
             options={ownerOptions}
           />
         </Form.Item>

@@ -21,6 +21,7 @@ import {
   COD_FORCE_STATUSES,
   ORDER_STATUS_LABELS,
   REVIEW_STATUS_LABELS,
+  isSupervisor,
   type AddressLibrary,
   type LogisticsShipper,
   type Order,
@@ -233,10 +234,14 @@ type OrdersListResponse = Paginated<Order> & {
 };
 
 const DEFAULT_COD_TAB: CodTabKey = "pending_review";
+/** 地区筛选的"全部地区"哨兵值：仅超管/主管可选，请求时不带 region_id */
+const ALL_REGIONS = "__all__";
 
 export function OrdersPage() {
   const navigate = useNavigate();
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, profile } = useAuth();
+  /** 可跨地区查看全部订单：超管 + 主管 */
+  const canViewAll = isSuperAdmin || isSupervisor(profile?.role);
   const { tab: routeTab } = useParams<{ tab?: string }>();
 
   const activeCodTab: CodTabKey = COD_TABS.some((t) => t.key === routeTab)
@@ -275,6 +280,8 @@ export function OrdersPage() {
     Array<{ id: string; name: string }>
   >([]);
   const [filterProductsLoading, setFilterProductsLoading] = useState(false);
+  const [ownerMemberOptions, setOwnerMemberOptions] = useState<string[]>([]);
+  const [ownerMembers, setOwnerMembers] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [sortOrder, setSortOrder] = useState<"ascend" | "descend">("descend");
@@ -413,6 +420,7 @@ export function OrdersPage() {
         regionId,
         categoryId,
         productIds,
+        ownerMembers,
         dateRange: effectiveDateRange
           ? [
               effectiveDateRange[0].toISOString(),
@@ -430,6 +438,7 @@ export function OrdersPage() {
       regionId,
       categoryId,
       productIds,
+      ownerMembers,
       effectiveDateRange,
       orderNo,
       customerPhone,
@@ -461,9 +470,11 @@ export function OrdersPage() {
         page: String(page),
         pageSize: String(pageSize),
         payment_type: filters.paymentType,
-        region_id: regionId,
         sort: sortOrder === "ascend" ? "created_at.asc" : "created_at.desc",
       });
+      if (regionId !== ALL_REGIONS) {
+        params.set("region_id", regionId);
+      }
 
       // 批量查询仍沿用当前 Tab 的 status / review_status，不跳转到全部订单
       if (filters.reviewStatus) {
@@ -492,6 +503,9 @@ export function OrdersPage() {
       }
       if (productIds.length > 0) {
         params.set("product_ids", productIds.join(","));
+      }
+      if (ownerMembers.length > 0) {
+        params.set("owner_members", ownerMembers.join(","));
       }
       if (categoryId) {
         params.set("category_id", categoryId);
@@ -671,6 +685,7 @@ export function OrdersPage() {
     regionId,
     categoryId,
     productIds,
+    ownerMembers,
     sortOrder,
     countsKey,
   ]);
@@ -702,6 +717,7 @@ export function OrdersPage() {
         const list = res.data ?? [];
         setRegions(list);
         setRegionId((prev) => {
+          if (prev === ALL_REGIONS && canViewAll) return prev;
           if (prev && list.some((r) => r.id === prev)) return prev;
           return pickDefaultRegionId(list);
         });
@@ -716,7 +732,7 @@ export function OrdersPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canViewAll]);
 
   useEffect(() => {
     let cancelled = false;
@@ -756,8 +772,10 @@ export function OrdersPage() {
           page: "1",
           pageSize: "200",
           fields: "options",
-          region_id: regionId,
         });
+        if (regionId !== ALL_REGIONS) {
+          params.set("region_id", regionId);
+        }
         if (categoryId) params.set("category_id", categoryId);
         const res = await apiFetch<Paginated<{ id: string; name: string }>>(
           `/api/products?${params.toString()}`,
@@ -786,6 +804,24 @@ export function OrdersPage() {
       cancelled = true;
     };
   }, [regionId, categoryId]);
+
+  /** 员工（归属成员）筛选项：超管拿全部姓名，员工只有自己 */
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch<{ owner_members: string[] }>(
+          "/api/orders/owner-member-options",
+        );
+        if (!cancelled) setOwnerMemberOptions(res.owner_members ?? []);
+      } catch {
+        if (!cancelled) setOwnerMemberOptions([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 进入无效 COD 子路径时纠正到默认项
   useEffect(() => {
@@ -1301,8 +1337,8 @@ export function OrdersPage() {
           page: "1",
           pageSize: String(Math.min(chunk.length, 500)),
           payment_type: "cod",
-          region_id: regionId,
         });
+        if (regionId !== ALL_REGIONS) params.set("region_id", regionId);
         if (forcePasteKind === "order_no") params.set("order_nos", chunk.join(","));
         else params.set("shipping_order_nos", chunk.join(","));
         const res = await apiFetch<Paginated<Order>>("/api/orders?" + params.toString());
@@ -1460,7 +1496,9 @@ export function OrdersPage() {
               : "cod_shipped";
         const metaParams = new URLSearchParams();
         if (status) metaParams.set("status", status);
-        if (regionId) metaParams.set("region_id", regionId);
+        if (regionId && regionId !== ALL_REGIONS) {
+          metaParams.set("region_id", regionId);
+        }
         if (opts.categoryId) metaParams.set("category_id", opts.categoryId);
         const res = await apiFetch<{
           products: Array<{ id: string; name: string }>;
@@ -1516,7 +1554,10 @@ export function OrdersPage() {
       const payload: Record<string, unknown> = {
         product_ids: exportProductIds,
       };
-      if (regionId) {
+      if (ownerMembers.length > 0) {
+        payload.owner_members = ownerMembers;
+      }
+      if (regionId && regionId !== ALL_REGIONS) {
         payload.region_id = regionId;
       }
       if (exportCategoryId) {
@@ -1781,8 +1822,11 @@ export function OrdersPage() {
       width: 148,
       fixed: "left",
       render: (_, record) => {
-        const actionLabel =
-          record.review_status === "pending"
+        /** 主管可只读查看他人订单：can_edit=false 时不显示编辑入口 */
+        const canEdit = record.can_edit !== false;
+        const actionLabel = !canEdit
+          ? "查看"
+          : record.review_status === "pending"
             ? "去审核"
             : record.status === "awaiting_confirm"
               ? "去确认"
@@ -1793,12 +1837,14 @@ export function OrdersPage() {
                   : "详情";
         return (
           <Space size={4}>
-            <Button
-              size="small"
-              onClick={() => setEditOrderId(record.id)}
-            >
-              编辑
-            </Button>
+            {canEdit ? (
+              <Button
+                size="small"
+                onClick={() => setEditOrderId(record.id)}
+              >
+                编辑
+              </Button>
+            ) : null}
             <Button
               size="small"
               onClick={() => {
@@ -2033,7 +2079,12 @@ export function OrdersPage() {
               lastCountsKeyRef.current = null;
               setRegionId(v);
             }}
-            options={regions.map((r) => ({ value: r.id, label: r.name }))}
+            options={[
+              ...(canViewAll
+                ? [{ value: ALL_REGIONS, label: "全部地区" }]
+                : []),
+              ...regions.map((r) => ({ value: r.id, label: r.name })),
+            ]}
           />
           <Select
             allowClear
@@ -2073,6 +2124,28 @@ export function OrdersPage() {
               label: p.name,
             }))}
           />
+          {canViewAll ? (
+            <Select
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="全部员工"
+              maxTagCount="responsive"
+              style={{ minWidth: 180, maxWidth: 320 }}
+              value={ownerMembers}
+              onChange={(names: string[]) => {
+                setPage(1);
+                setStatusCounts(null);
+                lastCountsKeyRef.current = null;
+                setOwnerMembers(names);
+              }}
+              options={ownerMemberOptions.map((name) => ({
+                value: name,
+                label: name,
+              }))}
+            />
+          ) : null}
         </Space>
       </div>
       <p style={{ color: "#666", marginTop: -8, marginBottom: 12 }}>
@@ -2905,6 +2978,9 @@ export function OrdersPage() {
             ? {
                 selectedRowKeys,
                 onChange: (keys) => setSelectedRowKeys(keys),
+                getCheckboxProps: (record: Order) => ({
+                  disabled: record.can_edit === false,
+                }),
               }
             : undefined
         }

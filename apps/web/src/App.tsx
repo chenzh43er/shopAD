@@ -31,6 +31,9 @@ const CodStatsPage = lazy(() =>
 const PaymentsPage = lazy(() =>
   import("./pages/PaymentsPage").then((m) => ({ default: m.PaymentsPage })),
 );
+const WhatsappPage = lazy(() =>
+  import("./pages/WhatsappPage").then((m) => ({ default: m.WhatsappPage })),
+);
 const OrderDetailPage = lazy(() =>
   import("./pages/OrderDetailPage").then((m) => ({
     default: m.OrderDetailPage,
@@ -97,6 +100,7 @@ export default function App() {
             <Route path="cod/:tab" element={<OrdersPage />} />
             <Route path="payments" element={<PaymentsPage />} />
             <Route element={<RequireSuperAdmin />}>
+          <Route path="whatsapp" element={<WhatsappPage />} />
               <Route path="employees" element={<EmployeesPage />} />
               <Route path="shippers" element={<ShippersPage />} />
               <Route path="address-regions" element={<AddressRegionsPage />} />

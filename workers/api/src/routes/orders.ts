@@ -31,10 +31,13 @@ import {
 import { buildFieldDiffs, summarizeFieldDiffs } from "../lib/auditDiff";
 import {
   assertOrderAccess,
+  assertOrderReadAccess,
   assertProductAccess,
+  canManageOrderProduct,
+  canViewAllOrders,
   createOrderAccessChecker,
-  isSuperAdmin,
   listAccessibleProductIds,
+  listReadableProductIds,
   mapProductCategoryLabels,
   mapProductOwnerMemberLabels,
   persistOrderOwnerMembers,
@@ -119,6 +122,31 @@ function parseCsvIds(raw: unknown): string[] {
     result.push(id);
   }
   return result;
+}
+
+/**
+ * 归属成员筛选：orders.owner_member 是「张三、李四」拼接标签，
+ * 直接 .in() 会漏掉多人商品，故按顿号分段做 eq + like 组合匹配。
+ * PostgREST 的 like 通配符是 *。
+ */
+function buildOwnerMemberFilter(names: string[]): string | null {
+  const cleaned = names
+    .map((name) => name.replace(/[,"()]/g, "").trim())
+    .filter(Boolean);
+  if (cleaned.length === 0) return null;
+  const parts: string[] = [];
+  for (const name of cleaned) {
+    parts.push(`owner_member.eq.${name}`);
+    parts.push(`owner_member.like.${name}、*`);
+    parts.push(`owner_member.like.*、${name}`);
+    parts.push(`owner_member.like.*、${name}、*`);
+  }
+  return parts.join(",");
+}
+
+/** 把归属成员筛选叠加到列表 / 计数 / 统计查询上（未选则原样返回） */
+function applyOwnerMemberFilter(source: any, filter: string | null): any {
+  return filter ? source.or(filter) : source;
 }
 
 function parsePage(raw: string | undefined, fallback = 1): number {
@@ -481,7 +509,7 @@ async function resolveFilterProductIds(
 ): Promise<string[] | null | "empty"> {
   let allowedProductIds: string[] | "all";
   try {
-    allowedProductIds = await listAccessibleProductIds(supabase, c);
+    allowedProductIds = await listReadableProductIds(supabase, c);
   } catch (e) {
     throw e instanceof Error ? e : new Error("权限校验失败");
   }
@@ -1482,6 +1510,11 @@ ordersRoutes.get("/", async (c) => {
   const regionId = c.req.query("region_id")?.trim();
   const categoryId = c.req.query("category_id")?.trim();
   const productIds = parseCsvIds(c.req.query("product_ids"));
+  const ownerMemberNames = parseCsvIds(c.req.query("owner_members"));
+  if (ownerMemberNames.length > 0 && !canViewAllOrders(c)) {
+    return c.json({ error: "仅管理员或主管可按员工筛选订单" }, 403);
+  }
+  const ownerMemberFilter = buildOwnerMemberFilter(ownerMemberNames);
   const sortRaw = c.req.query("sort")?.trim() ?? "created_at.desc";
   const sortAsc = sortRaw === "created_at.asc";
   const includeCounts = c.req.query("include_counts") === "1";
@@ -1598,6 +1631,9 @@ ordersRoutes.get("/", async (c) => {
     let query = source;
     if (productIdFilter) {
       query = query.in("product_id", productIdFilter);
+    }
+    if (ownerMemberFilter) {
+      query = applyOwnerMemberFilter(query, ownerMemberFilter);
     }
     if (regionId === REGION_UNSET) {
       query = query.is("product.region_id", null);
@@ -1799,6 +1835,9 @@ ordersRoutes.get("/", async (c) => {
 
   const dataRows = (data ?? []) as unknown as Array<Record<string, unknown>>;
   const filled = await persistOrderOwnerMembers(supabase, dataRows);
+  const manageable = await listAccessibleProductIds(supabase, c);
+  const manageableSet =
+    manageable === "all" ? null : new Set(manageable);
   const giftLookup = await buildGiftPkgLookup(
     supabase,
     dataRows
@@ -1822,6 +1861,9 @@ ordersRoutes.get("/", async (c) => {
         giftLookup(productId),
       ),
       owner_member: fromProduct || stored || null,
+      can_edit:
+        manageableSet === null ||
+        (productId !== "" && manageableSet.has(productId)),
     };
   });
 
@@ -1939,6 +1981,8 @@ function buildEmptyBuckets(
         bucket: key,
         label: `${pad2(cur.m)}-${pad2(cur.d)}`,
         order_count: 0,
+        invalid_count: 0,
+        refused_count: 0,
         sales_amount: 0,
       });
       if (key === endKey) break;
@@ -1958,6 +2002,8 @@ function buildEmptyBuckets(
         bucket: key,
         label: `${pad2(cur.m)}-${pad2(cur.d)}~${pad2(weekEnd.m)}-${pad2(weekEnd.d)}`,
         order_count: 0,
+        invalid_count: 0,
+        refused_count: 0,
         sales_amount: 0,
       });
       if (key === endKey) break;
@@ -1975,6 +2021,8 @@ function buildEmptyBuckets(
       bucket: key,
       label: key,
       order_count: 0,
+      invalid_count: 0,
+      refused_count: 0,
       sales_amount: 0,
     });
     if (key === endKey) break;
@@ -2271,6 +2319,11 @@ ordersRoutes.get("/cod-stats", async (c) => {
   const categoryId = c.req.query("category_id")?.trim();
 
   const productIds = parseCsvIds(c.req.query("product_ids"));
+  const ownerMemberNames = parseCsvIds(c.req.query("owner_members"));
+  if (ownerMemberNames.length > 0 && !canViewAllOrders(c)) {
+    return c.json({ error: "仅管理员或主管可按员工筛选统计" }, 403);
+  }
+  const ownerMemberFilter = buildOwnerMemberFilter(ownerMemberNames);
   const supabase = createServiceClient(c.env);
 
   let filterProductIds: string[] | null | "empty";
@@ -2394,6 +2447,9 @@ ordersRoutes.get("/cod-stats", async (c) => {
     if (filterProductIds) {
       query = query.in("product_id", filterProductIds);
     }
+    if (ownerMemberFilter) {
+      query = applyOwnerMemberFilter(query, ownerMemberFilter);
+    }
     if (regionId === REGION_UNSET) {
       query = query.is("product.region_id", null);
     } else {
@@ -2435,50 +2491,46 @@ ordersRoutes.get("/cod-stats", async (c) => {
       const signed = isSignedStatus(status);
 
       if (inSelectedRange) {
+        // 订单数口径：全部订单（含无效、拒收），与确认率分母、卡片口径一致
         totalCount += 1;
+        orderCount += 1;
         if (confirmed) confirmedCount += 1;
         if (signed) signedCount += 1;
-      }
-      if (periodTarget) {
-        periodTarget.total_count += 1;
-        if (confirmed) periodTarget.confirmed_count += 1;
-        if (signed) periodTarget.signed_count += 1;
-      }
 
-      if (status === "cancelled") {
-        if (inSelectedRange) invalidCount += 1;
-        if (periodTarget) periodTarget.invalid_count += 1;
-        continue;
-      }
-      if (status === "cod_refused") {
-        if (inSelectedRange) {
-          refusedCount += 1;
-          refusedAmount += amount;
-        }
-        if (periodTarget) {
-          periodTarget.refused_count += 1;
-          periodTarget.refused_amount += amount;
-        }
-        continue;
-      }
-
-      if (inSelectedRange) {
-        orderCount += 1;
-        salesAmount += amount;
         const key = bucketKeyForOrder(
           row.created_at,
           granularity,
           tzOffsetMinutes,
         );
         const point = seriesMap.get(key);
-        if (point) {
-          point.order_count += 1;
-          point.sales_amount += amount;
+        if (point) point.order_count += 1;
+
+        if (status === "cancelled") {
+          invalidCount += 1;
+          if (point) point.invalid_count += 1;
+        } else if (status === "cod_refused") {
+          refusedCount += 1;
+          refusedAmount += amount;
+          if (point) point.refused_count += 1;
+        } else {
+          salesAmount += amount;
+          if (point) point.sales_amount += amount;
         }
       }
+
       if (periodTarget) {
+        periodTarget.total_count += 1;
         periodTarget.order_count += 1;
-        periodTarget.sales_amount += amount;
+        if (confirmed) periodTarget.confirmed_count += 1;
+        if (signed) periodTarget.signed_count += 1;
+        if (status === "cancelled") {
+          periodTarget.invalid_count += 1;
+        } else if (status === "cod_refused") {
+          periodTarget.refused_count += 1;
+          periodTarget.refused_amount += amount;
+        } else {
+          periodTarget.sales_amount += amount;
+        }
       }
     }
 
@@ -2512,6 +2564,41 @@ ordersRoutes.get("/cod-stats", async (c) => {
 });
 
 /** 财务导出筛选项：有权限的商品 +（管理员）已出现的归属成员 */
+/**
+ * 员工（归属成员）筛选项。
+ * owner_member 是「张三、李四」拼接标签，这里拆成单个姓名去重；
+ * 非超管只返回自己的姓名，避免越权挑选他人。
+ */
+ordersRoutes.get("/owner-member-options", async (c) => {
+  if (!canViewAllOrders(c)) {
+    const own = c.get("userName")?.trim();
+    return c.json({ owner_members: own ? [own] : [] });
+  }
+
+  const supabase = createServiceClient(c.env);
+  const { data, error } = await supabase
+    .from("orders")
+    .select("owner_member")
+    .eq("payment_type", "cod")
+    .not("owner_member", "is", null)
+    .neq("owner_member", "")
+    .limit(5000);
+  if (error) return c.json({ error: error.message }, 500);
+
+  const names = new Set<string>();
+  for (const row of (data ?? []) as Array<{ owner_member: string | null }>) {
+    const raw = typeof row.owner_member === "string" ? row.owner_member : "";
+    for (const part of raw.split("、")) {
+      const name = part.trim();
+      if (name) names.add(name);
+    }
+  }
+
+  return c.json({
+    owner_members: [...names].sort((a, b) => a.localeCompare(b, "zh-CN")),
+  });
+});
+
 ordersRoutes.get("/finance-export/meta", async (c) => {
   const statusRaw = c.req.query("status")?.trim() ?? "";
   const status = (ORDER_STATUSES as readonly string[]).includes(statusRaw)
@@ -2560,7 +2647,7 @@ ordersRoutes.get("/finance-export/meta", async (c) => {
   if (productError) return c.json({ error: productError.message }, 500);
 
   let ownerMembers: string[] = [];
-  if (isSuperAdmin(c)) {
+  if (canViewAllOrders(c)) {
     // 去重下推到库端，避免拉 5000 行再在内存 Set（有 status 时才走 RPC）
     if (status) {
       const { data: rows, error: ownerError } = await supabase.rpc(
@@ -2657,8 +2744,8 @@ ordersRoutes.post("/finance-export", async (c) => {
   const categoryId =
     typeof body.category_id === "string" ? body.category_id.trim() : "";
 
-  if (ownerMembers.length > 0 && !isSuperAdmin(c)) {
-    return c.json({ error: "仅管理员可按归属成员筛选导出" }, 403);
+  if (ownerMembers.length > 0 && !canViewAllOrders(c)) {
+    return c.json({ error: "仅管理员或主管可按归属成员筛选导出" }, 403);
   }
 
   const supabase = createServiceClient(c.env);
@@ -2692,9 +2779,7 @@ ordersRoutes.post("/finance-export", async (c) => {
     if (filterProductIds) {
       query = query.in("product_id", filterProductIds);
     }
-    if (ownerMembers.length > 0) {
-      query = query.in("owner_member", ownerMembers);
-    }
+    query = applyOwnerMemberFilter(query, buildOwnerMemberFilter(ownerMembers));
     return query;
   });
   if (error) return c.json({ error }, 500);
@@ -3200,8 +3285,8 @@ ordersRoutes.post("/logistics-export", async (c) => {
   const categoryId =
     typeof body.category_id === "string" ? body.category_id.trim() : "";
 
-  if (ownerMembers.length > 0 && !isSuperAdmin(c)) {
-    return c.json({ error: "仅管理员可按归属成员筛选导出" }, 403);
+  if (ownerMembers.length > 0 && !canViewAllOrders(c)) {
+    return c.json({ error: "仅管理员或主管可按归属成员筛选导出" }, 403);
   }
 
   const supabase = createServiceClient(c.env);
@@ -3234,9 +3319,7 @@ ordersRoutes.post("/logistics-export", async (c) => {
     if (filterProductIds) {
       query = query.in("product_id", filterProductIds);
     }
-    if (ownerMembers.length > 0) {
-      query = query.in("owner_member", ownerMembers);
-    }
+    query = applyOwnerMemberFilter(query, buildOwnerMemberFilter(ownerMembers));
     return query;
   });
   if (error) return c.json({ error }, 500);
@@ -3480,7 +3563,7 @@ ordersRoutes.get("/:id/logs", async (c) => {
   if (!order) return c.json({ error: "订单不存在" }, 404);
 
   try {
-    const access = await assertOrderAccess(supabase, order, c);
+    const access = await assertOrderReadAccess(supabase, order, c);
     if (!access.ok) return c.json({ error: access.error }, access.status);
   } catch (e) {
     return c.json(
@@ -3508,7 +3591,7 @@ ordersRoutes.get("/:id", async (c) => {
   if (!order) return c.json({ error: "订单不存在" }, 404);
 
   try {
-    const access = await assertOrderAccess(supabase, order, c);
+    const access = await assertOrderReadAccess(supabase, order, c);
     if (!access.ok) return c.json({ error: access.error }, access.status);
   } catch (e) {
     return c.json(
@@ -3535,6 +3618,7 @@ ordersRoutes.get("/:id", async (c) => {
   );
   return c.json({
     ...enriched,
+    can_edit: await canManageOrderProduct(supabase, productId || null, c),
     gift_snapshot: withResolvedGiftPkgCount(
       enriched.gift_snapshot,
       giftLookup(productId),
