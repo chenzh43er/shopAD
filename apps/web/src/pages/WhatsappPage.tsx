@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  DatePicker,
   Form,
   Input,
   InputNumber,
@@ -22,7 +23,7 @@ import type {
   WhatsappNumber,
   WhatsappMessage,
 } from "@shopad/shared";
-import dayjs from "dayjs";
+import dayjs, { type Dayjs } from "dayjs";
 import { apiFetch } from "../lib/api";
 
 const { Text, Title } = Typography;
@@ -37,7 +38,15 @@ type ListRes = {
   all_exhausted?: boolean;
 };
 
-type MessagesRes = { data: WhatsappMessage[]; period: string };
+type MessagesRes = { data: WhatsappMessage[]; total: number };
+
+type MessageFilters = {
+  phone?: string;
+  orderNo?: string;
+  recipient?: string;
+  time?: [Dayjs | null, Dayjs | null] | null;
+};
+const MESSAGE_PAGE_SIZE = 50;
 
 type FormValues = {
   phone: string;
@@ -52,29 +61,24 @@ export function WhatsappPage() {
   const [freeQuota, setFreeQuota] = useState(DEFAULT_FREE_QUOTA);
   const [allExhausted, setAllExhausted] = useState(false);
   const [messages, setMessages] = useState<WhatsappMessage[]>([]);
-  const [messagePhone, setMessagePhone] = useState<string | undefined>();
+  const [messageForm] = Form.useForm<MessageFilters>();
+  const [messageQuery, setMessageQuery] = useState({ filters: {} as MessageFilters, page: 1 });
+  const [messageTotal, setMessageTotal] = useState(0);
+  const [messageLoading, setMessageLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<WhatsappNumber | null>(null);
   const [form] = Form.useForm<FormValues>();
 
-  const load = useCallback(async (phoneFilter?: string) => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [listRes, messagesRes] = await Promise.all([
-        apiFetch<ListRes>("/api/whatsapp"),
-        apiFetch<MessagesRes>(
-          `/api/whatsapp/messages?limit=100${
-            phoneFilter ? `&phone=${encodeURIComponent(phoneFilter)}` : ""
-          }`,
-        ),
-      ]);
+      const listRes = await apiFetch<ListRes>("/api/whatsapp");
       setRows(listRes.data ?? []);
       setPeriod(listRes.period ?? "");
       setFreeQuota(listRes.free_quota ?? DEFAULT_FREE_QUOTA);
       setAllExhausted(Boolean(listRes.all_exhausted));
-      setMessages(messagesRes.data ?? []);
     } catch (e) {
       message.error(e instanceof Error ? e.message : "加载号码池失败");
     } finally {
@@ -85,6 +89,41 @@ export function WhatsappPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const { filters, page } = messageQuery;
+    const params = new URLSearchParams({ page: String(page), limit: String(MESSAGE_PAGE_SIZE) });
+    const orderNo = filters.orderNo?.trim();
+    const recipient = filters.recipient?.trim();
+    const [from, to] = filters.time ?? [];
+    if (filters.phone) params.set("phone", filters.phone);
+    if (orderNo) params.set("order_no", orderNo);
+    if (recipient) params.set("recipient_phone", recipient);
+    if (from) params.set("date_from", from.startOf("minute").toISOString());
+    if (to) params.set("date_to", to.startOf("minute").add(1, "minute").toISOString());
+    const controller = new AbortController();
+    setMessageLoading(true);
+    void apiFetch<MessagesRes>(`/api/whatsapp/messages?${params}`, { signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (page > 1 && !result.data?.length) {
+          setMessageQuery({ filters, page: 1 });
+          return;
+        }
+        setMessages(result.data ?? []);
+        setMessageTotal(result.total);
+      })
+      .catch((e: unknown) => {
+        if (controller.signal.aborted) return;
+        setMessages([]);
+        setMessageTotal(0);
+        message.error(e instanceof Error ? e.message : "加载发送记录失败");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setMessageLoading(false);
+      });
+    return () => controller.abort();
+  }, [messageQuery]);
 
   const activeNumber = rows.find((r) => r.is_active) ?? null;
 
@@ -279,10 +318,26 @@ export function WhatsappPage() {
       render: (v: string | null) => v || "—",
     },
     {
-      title: "类型",
+      title: "模板名",
       dataIndex: "template",
-      width: 150,
-      render: (v: string | null, row) => row.source === "qa_test" ? "测试模板" : v || row.source || "—",
+      width: 230,
+      render: (v: string | null) =>
+        v === "order_confirm" ? (
+          <Text type="secondary" title="旧版本仅记录了通用标识 order_confirm，实际模板需核对牛信云日志">
+            旧记录（模板未记录）
+          </Text>
+        ) : (
+          v || "—"
+        ),
+    },
+    {
+      title: "来源",
+      dataIndex: "source",
+      width: 110,
+      render: (v: string | null) =>
+        v === "qa_test" ? <Tag>测试发送</Tag> :
+          v === "order_submit" ? "订单提交" :
+            v === "manual" ? "手动发送" : v || "—",
     },
     {
       title: "当月第几条",
@@ -373,36 +428,67 @@ export function WhatsappPage() {
       <Card
         size="small"
         style={{ marginTop: 16 }}
-        title={`发送记录（${period || "本月"}，最近 100 条）`}
-        extra={
-          <Space>
-            <Select
-              allowClear
-              placeholder="全部号码"
-              style={{ width: 210 }}
-              value={messagePhone}
-              onChange={(v) => {
-                setMessagePhone(v);
-                void load(v);
-              }}
-              options={rows.map((row) => ({
-                value: row.phone,
-                label: row.label ? `${row.phone}（${row.label}）` : row.phone,
-              }))}
-            />
-            <Button onClick={() => void load(messagePhone)}>刷新</Button>
-          </Space>
-        }
+        title="发送记录"
+        extra={<Button onClick={() => setMessageQuery((prev) => ({ ...prev }))}>刷新</Button>}
       >
+        <Form
+          form={messageForm}
+          layout="vertical"
+          style={{ marginBottom: 12 }}
+          onFinish={(filters: MessageFilters) => setMessageQuery({ filters, page: 1 })}
+        >
+          <Space wrap align="start">
+            <Form.Item name="orderNo" label="订单号">
+              <Input allowClear maxLength={64} placeholder="输入完整订单号" />
+            </Form.Item>
+            <Form.Item name="recipient" label="客户号码">
+              <Input allowClear maxLength={32} placeholder="输入完整客户号码" />
+            </Form.Item>
+            <Form.Item name="time" label="发送时间（本地时区）">
+              <DatePicker.RangePicker
+                showTime={{ format: "HH:mm" }}
+                format="YYYY-MM-DD HH:mm"
+                placeholder={["开始时间", "结束时间"]}
+              />
+            </Form.Item>
+            <Form.Item name="phone" label="发送号码">
+              <Select
+                allowClear
+                placeholder="全部号码"
+                style={{ width: 210 }}
+                options={rows.map((row) => ({
+                  value: row.phone,
+                  label: row.label ? `${row.phone}（${row.label}）` : row.phone,
+                }))}
+              />
+            </Form.Item>
+            <Form.Item label=" " colon={false}>
+              <Space>
+                <Button type="primary" htmlType="submit">查询</Button>
+                <Button onClick={() => {
+                  messageForm.resetFields();
+                  setMessageQuery({ filters: {}, page: 1 });
+                }}>重置</Button>
+              </Space>
+            </Form.Item>
+          </Space>
+        </Form>
         <Table<WhatsappMessage>
           rowKey="id"
           size="small"
-          loading={loading}
+          loading={messageLoading}
           columns={messageColumns}
           dataSource={messages}
-          pagination={false}
-          scroll={{ x: 1150 }}
-          locale={{ emptyText: "暂无发送记录" }}
+          pagination={{
+            current: messageQuery.page,
+            pageSize: MESSAGE_PAGE_SIZE,
+            total: messageTotal,
+            showSizeChanger: false,
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: (page) => setMessageQuery((prev) => ({ ...prev, page })),
+          }}
+          scroll={{ x: 1340 }}
+          locale={{ emptyText: "没有符合条件的发送记录" }}
         />
       </Card>
 

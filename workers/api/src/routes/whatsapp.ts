@@ -3,7 +3,7 @@ import type {
   CreateWhatsappNumberInput,
   UpdateWhatsappNumberInput,
 } from "@shopad/shared";
-import { createServiceClient } from "../lib/supabase";
+import { createServiceClient, isPostgrestRangeNotSatisfiable } from "../lib/supabase";
 import { requireSuperAdmin } from "../middleware/auth";
 import type { Env, Variables } from "../types";
 
@@ -140,30 +140,69 @@ whatsappRoutes.get("/", async (c) => {
   });
 });
 
-/** 发送记录（最近 N 条，可按号码/计费月过滤） */
+/** 发送记录：先筛选、再分页，保留原发送号码和计费月查询。 */
 whatsappRoutes.get("/messages", requireSuperAdmin, async (c) => {
   const phone = normalizePhone(c.req.query("phone") ?? "") ?? undefined;
   const period = c.req.query("period")?.trim();
+  const orderNo = c.req.query("order_no")?.trim();
+  const recipientRaw = c.req.query("recipient_phone")?.trim();
+  const recipient = normalizePhone(recipientRaw);
+  const dateFrom = c.req.query("date_from")?.trim();
+  const dateTo = c.req.query("date_to")?.trim();
+  const validTime = (value: string) =>
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value;
+  if (orderNo && orderNo.length > 64) {
+    return c.json({ error: "订单号不能超过 64 个字符" }, 400);
+  }
+  if (recipientRaw && (!/^[+\d\s()-]+$/.test(recipientRaw) || !recipient || !/^\d{7,15}$/.test(recipient))) {
+    return c.json({ error: "请输入完整的客户号码（7–15 位数字）" }, 400);
+  }
+  if ((dateFrom && !validTime(dateFrom)) || (dateTo && !validTime(dateTo)) ||
+      (dateFrom && dateTo && dateFrom >= dateTo)) {
+    return c.json({ error: "发送时间范围无效" }, 400);
+  }
   const limitRaw = Number(c.req.query("limit") ?? "100");
   const limit = Math.min(
     Math.max(Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 100, 1),
     500,
   );
+  const page = Number(c.req.query("page") ?? "1");
+  const offset = (page - 1) * limit;
+  if (!Number.isSafeInteger(page) || page < 1 || offset > 2_147_483_647 - limit) {
+    return c.json({ error: "页码无效" }, 400);
+  }
 
   const supabase = createServiceClient(c.env);
   let query = supabase
     .from("whatsapp_messages")
     .select(
       "id, phone, recipient_phone, order_no, template, source, period, status, monthly_seq, billable, created_at",
+      { count: "exact" },
     )
     .order("created_at", { ascending: false })
-    .limit(limit);
+    .order("id", { ascending: false })
+    .range(offset, offset + limit - 1);
   if (phone) query = query.eq("phone", phone);
   if (period) query = query.eq("period", period);
+  if (orderNo) query = query.eq("order_no", orderNo);
+  if (recipient) {
+    const canonical = recipient.startsWith("08") ? `62${recipient.slice(1)}` : recipient;
+    const local = canonical.startsWith("628") ? `0${canonical.slice(2)}` : canonical;
+    query = canonical === local
+      ? query.eq("recipient_phone", canonical)
+      : query.in("recipient_phone", [canonical, local]);
+  }
+  if (dateFrom) query = query.gte("created_at", dateFrom);
+  if (dateTo) query = query.lt("created_at", dateTo);
 
-  const { data, error } = await query;
+  const { data, count, error } = await query;
+  if (isPostgrestRangeNotSatisfiable(error)) {
+    return c.json({ data: [], total: count ?? 0, period: currentPeriod() });
+  }
   if (error) return c.json({ error: error.message }, 500);
-  return c.json({ data: data ?? [], period: currentPeriod() });
+  return c.json({ data: data ?? [], total: count ?? 0, period: currentPeriod() });
 });
 
 /** 新增号码（手动从 NX 后台抄进来） */
