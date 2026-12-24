@@ -246,6 +246,13 @@ export function WhatsappPage() {
 
   const messageColumns: ColumnsType<WhatsappMessage> = [
     {
+      title: "发送结果",
+      dataIndex: "status",
+      width: 115,
+      render: (status: WhatsappMessage["status"]) =>
+        status === "failed" ? <Tag color="red">失败</Tag> : <Tag color="green">提交成功</Tag>,
+    },
+    {
       title: "发送时间",
       dataIndex: "created_at",
       width: 165,
@@ -275,7 +282,7 @@ export function WhatsappPage() {
       title: "类型",
       dataIndex: "template",
       width: 150,
-      render: (v: string | null, row) => v || row.source || "—",
+      render: (v: string | null, row) => row.source === "qa_test" ? "测试模板" : v || row.source || "—",
     },
     {
       title: "当月第几条",
@@ -287,8 +294,9 @@ export function WhatsappPage() {
       title: "计费",
       dataIndex: "billable",
       width: 110,
-      render: (v: boolean) =>
-        v ? <Tag color="red">0.2 CNY</Tag> : <Tag color="green">免费</Tag>,
+      render: (v: boolean, row) => row.status === "failed"
+        ? <Tag>不计入</Tag>
+        : v ? <Tag color="red">0.2 CNY</Tag> : <Tag color="green">免费</Tag>,
     },
   ];
 
@@ -393,7 +401,7 @@ export function WhatsappPage() {
           columns={messageColumns}
           dataSource={messages}
           pagination={false}
-          scroll={{ x: 1000 }}
+          scroll={{ x: 1150 }}
           locale={{ emptyText: "暂无发送记录" }}
         />
       </Card>

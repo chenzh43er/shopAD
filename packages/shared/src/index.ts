@@ -1481,6 +1481,7 @@ export interface UpdateWhatsappNumberInput {
 /** WhatsApp 发送记录（模板/建联） */
 export interface WhatsappMessage {
   id: string;
+  status: "success" | "failed";
   /** 发送号码（快照） */
   phone: string;
   recipient_phone: string | null;

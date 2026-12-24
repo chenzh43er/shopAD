@@ -154,7 +154,7 @@ whatsappRoutes.get("/messages", requireSuperAdmin, async (c) => {
   let query = supabase
     .from("whatsapp_messages")
     .select(
-      "id, phone, recipient_phone, order_no, template, source, period, monthly_seq, billable, created_at",
+      "id, phone, recipient_phone, order_no, template, source, period, status, monthly_seq, billable, created_at",
     )
     .order("created_at", { ascending: false })
     .limit(limit);
@@ -424,63 +424,31 @@ export function registerPublicWhatsappRoutes(
       order_no?: unknown;
       template?: unknown;
       source?: unknown;
+      status?: unknown;
     } | null;
     const phone = normalizePhone(body?.phone);
     if (!phone) return c.json({ ok: false, error: "phone required" }, 400);
 
-    const supabase = createServiceClient(c.env);
-    const { data: row, error } = await supabase
-      .from("whatsapp_numbers")
-      .select("id, monthly_period, monthly_used")
-      .eq("phone", phone)
-      .maybeSingle();
-    if (error) return c.json({ ok: false, error: error.message }, 200);
-    if (!row) return c.json({ ok: false, error: "unknown phone" }, 200);
-
-    const period = await ensureMonthlyRollover(supabase);
-    const used =
-      row.monthly_period === period ? Number(row.monthly_used ?? 0) + 1 : 1;
-    const { error: updateError } = await supabase
-      .from("whatsapp_numbers")
-      .update({
-        monthly_used: used,
-        monthly_period: period,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", row.id);
-    if (updateError) return c.json({ ok: false, error: updateError.message }, 200);
-
-    const recipient = normalizePhone(body?.to) ?? null;
-    const orderNo =
-      typeof body?.order_no === "string" && body.order_no.trim()
-        ? body.order_no.trim().slice(0, 64)
-        : null;
-    const template =
-      typeof body?.template === "string" && body.template.trim()
-        ? body.template.trim().slice(0, 64)
-        : null;
-    const source =
-      typeof body?.source === "string" && body.source.trim()
-        ? body.source.trim().slice(0, 64)
-        : null;
-    const billable = used > FREE_MONTHLY_QUOTA;
-    const { error: logError } = await supabase
-      .from("whatsapp_messages")
-      .insert({
-        number_id: row.id,
-        phone,
-        recipient_phone: recipient,
-        order_no: orderNo,
-        template,
-        source,
-        period,
-        monthly_seq: used,
-        billable,
-      });
-    if (logError) {
-      console.error("whatsapp message log failed:", logError.message);
+    const status = body?.status ?? "success";
+    if (status !== "success" && status !== "failed") {
+      return c.json({ ok: false, error: "invalid status" }, 400);
     }
-
-    return c.json({ ok: true, phone, period, monthly_used: used, billable });
+    const smallText = (value: unknown) =>
+      typeof value === "string" ? value.trim().slice(0, 64) || null : null;
+    const supabase = createServiceClient(c.env);
+    const { error } = await supabase.rpc("record_whatsapp_send", {
+      p_phone: phone,
+      p_recipient: normalizePhone(body?.to),
+      p_order_no: smallText(body?.order_no),
+      p_template: smallText(body?.template),
+      p_source: smallText(body?.source),
+      p_period: currentPeriod(),
+      p_status: status,
+    });
+    if (error) {
+      console.error("whatsapp message log failed:", error.message);
+      return c.json({ ok: false, error: "recording failed" }, 502);
+    }
+    return c.json({ ok: true });
   });
 }
