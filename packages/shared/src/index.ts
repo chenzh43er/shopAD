@@ -1149,20 +1149,20 @@ export interface CodStatsSummary {
   /** 拒绝签收数额 */
   refused_amount: number;
   /**
-   * 已确认订单数：已发货或其后成功态（cod_shipped / cod_completed），
-   * 不含拒绝签收与无效订单
+   * 已发货和已签收的订单数（cod_shipped / cod_completed），
+   * 用作签收率分母；保留 confirmed_count 作为 API 字段名。
    */
   confirmed_count: number;
   /** 已签收订单数（cod_completed） */
   signed_count: number;
   /**
-   * 确认率：confirmed_count / total_count × 100；
+   * 确认率：(total_count - invalid_count) / total_count × 100；
    * 区间无订单时为 null
    */
   confirm_rate: number | null;
   /**
-   * 签收率：signed_count / total_count × 100；
-   * 区间无订单时为 null
+   * 签收率：signed_count / confirmed_count × 100；
+   * 区间无已发货订单时为 null
    */
   signed_rate: number | null;
 }

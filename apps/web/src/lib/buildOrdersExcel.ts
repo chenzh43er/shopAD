@@ -8,6 +8,7 @@ export type OrdersExportRow = {
   review_status_label: string;
   payment_type_label: string;
   payment_method: string;
+  cod_paid: 0 | 1;
   customer_name: string;
   customer_phone: string;
   shipping_province: string;
@@ -79,6 +80,7 @@ export const ORDER_EXPORT_COLUMNS: OrderExportColumn[] = [
   { key: "review_status_label", header: "审核状态", getValue: (r) => r.review_status_label },
   { key: "payment_type_label", header: "支付类别", getValue: (r) => r.payment_type_label },
   { key: "payment_method", header: "支付方式", getValue: (r) => r.payment_method },
+  { key: "cod_paid", header: "标记付款", getValue: (r) => r.cod_paid },
   { key: "customer_name", header: "客户姓名", getValue: (r) => r.customer_name },
   { key: "customer_phone", header: "客户电话", getValue: (r) => r.customer_phone },
   { key: "shipping_province", header: "收件省", getValue: (r) => r.shipping_province },

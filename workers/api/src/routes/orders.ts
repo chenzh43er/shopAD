@@ -2125,8 +2125,8 @@ function rateDelta(
   return Math.round((current - previous) * 10) / 10;
 }
 
-/** 已发货或其后成功态（不含拒绝签收 / 无效） */
-function isConfirmedStatus(status: string): boolean {
+/** 签收率分母：当前状态为已发货或已签收，不含拒收。 */
+function isShippedStatus(status: string): boolean {
   return status === "cod_shipped" || status === "cod_completed";
 }
 
@@ -2141,8 +2141,8 @@ function finalizePeriodSnapshot(
     ...snap,
     sales_amount: roundMoney(snap.sales_amount),
     refused_amount: roundMoney(snap.refused_amount),
-    confirm_rate: ratePct(snap.confirmed_count, snap.total_count),
-    signed_rate: ratePct(snap.signed_count, snap.total_count),
+    confirm_rate: ratePct(snap.total_count - snap.invalid_count, snap.total_count),
+    signed_rate: ratePct(snap.signed_count, snap.confirmed_count),
   };
 }
 
@@ -2274,7 +2274,7 @@ function buildPeriodComparePlan(
  * COD 订单统计：按创建时间分桶折线数据 + 区间汇总。
  * 无效订单（cancelled）与拒绝签收（cod_refused）不计入有效订单数 / 销售额，
  * 但分别计入 invalid_count 与 refused_amount，并计入 total_count。
- * 确认率 =（已发货 + 已签收）/ 全部订单；签收率 = 已签收 / 全部订单。
+ * 确认率 =（全部订单 - 无效订单）/ 全部订单；签收率 = 已签收 /（已发货 + 已签收）。
  * 额外返回当前周期 vs 上一周期对比（日/周/月）。
  */
 ordersRoutes.get("/cod-stats", async (c) => {
@@ -2429,7 +2429,7 @@ ordersRoutes.get("/cod-stats", async (c) => {
   let invalidCount = 0;
   let refusedCount = 0;
   let refusedAmount = 0;
-  let confirmedCount = 0;
+  let shippedCount = 0;
   let signedCount = 0;
 
   let from = 0;
@@ -2487,14 +2487,14 @@ ordersRoutes.get("/cod-stats", async (c) => {
           : periodKey === periodPlan.previousKey
             ? previousSnap
             : null;
-      const confirmed = isConfirmedStatus(status);
+      const shipped = isShippedStatus(status);
       const signed = isSignedStatus(status);
 
       if (inSelectedRange) {
         // 订单数口径：全部订单（含无效、拒收），与确认率分母、卡片口径一致
         totalCount += 1;
         orderCount += 1;
-        if (confirmed) confirmedCount += 1;
+        if (shipped) shippedCount += 1;
         if (signed) signedCount += 1;
 
         const key = bucketKeyForOrder(
@@ -2521,7 +2521,7 @@ ordersRoutes.get("/cod-stats", async (c) => {
       if (periodTarget) {
         periodTarget.total_count += 1;
         periodTarget.order_count += 1;
-        if (confirmed) periodTarget.confirmed_count += 1;
+        if (shipped) periodTarget.confirmed_count += 1;
         if (signed) periodTarget.signed_count += 1;
         if (status === "cancelled") {
           periodTarget.invalid_count += 1;
@@ -2549,10 +2549,10 @@ ordersRoutes.get("/cod-stats", async (c) => {
       invalid_count: invalidCount,
       refused_count: refusedCount,
       refused_amount: roundMoney(refusedAmount),
-      confirmed_count: confirmedCount,
+      confirmed_count: shippedCount,
       signed_count: signedCount,
-      confirm_rate: ratePct(confirmedCount, totalCount),
-      signed_rate: ratePct(signedCount, totalCount),
+      confirm_rate: ratePct(totalCount - invalidCount, totalCount),
+      signed_rate: ratePct(signedCount, shippedCount),
     },
     series: series.map((p) => ({
       ...p,
@@ -3508,6 +3508,7 @@ ordersRoutes.post("/full-export", async (c) => {
       package_count: asNumberOrEmpty(row.package_count),
       total_amount: asNumberOrEmpty(row.total_amount),
       // 已标记付款：代收货款留空（勿写 0）
+      cod_paid: row.cod_paid === true ? 1 : 0,
       cod_amount:
         row.cod_paid === true ? "" : asNumberOrEmpty(row.cod_amount),
       shipping_fee: asNumberOrEmpty(row.shipping_fee),

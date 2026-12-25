@@ -133,6 +133,14 @@ function formatPct(value: number | null): string {
   return `${sign}${value.toFixed(1)}%`;
 }
 
+function RateCounts({ numerator, denominator }: { numerator: number; denominator: number }) {
+  return (
+    <div className="cod-stats-rate-counts">
+      {numerator.toLocaleString("zh-CN")} / {denominator.toLocaleString("zh-CN")}
+    </div>
+  );
+}
+
 function CompareHint({
   delta,
   pct,
@@ -194,14 +202,14 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
     >
       <Row gutter={8} wrap={false} className="cod-stats-metric-row">
         <Col flex="1 1 0">
-          <Statistic title="订单数" value={current.order_count} />
+          <Statistic title="订单数" value={current.total_count} />
           <CompareHint
             delta={compare.order_count_delta}
             pct={compare.order_count_change_pct}
             previousTitle={compare.previous_title}
           />
           <div className="cod-stats-today-yesterday">
-            {compare.previous_title} {previous.order_count}
+            {compare.previous_title} {previous.total_count}
           </div>
         </Col>
         <Col flex="1 1 0">
@@ -222,6 +230,7 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
         </Col>
         <Col flex="1 1 0">
           <Statistic title="确认率" value={formatRate(current.confirm_rate)} />
+          <RateCounts numerator={current.total_count - current.invalid_count} denominator={current.total_count} />
           {compare.confirm_rate_delta == null ? (
             <Text type="secondary" style={{ fontSize: 12 }}>
               较{compare.previous_title} —
@@ -242,6 +251,7 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
         </Col>
         <Col flex="1 1 0">
           <Statistic title="签收率" value={formatRate(current.signed_rate)} />
+          <RateCounts numerator={current.signed_count} denominator={current.confirmed_count} />
           {compare.signed_rate_delta == null ? (
             <Text type="secondary" style={{ fontSize: 12 }}>
               较{compare.previous_title} —
@@ -666,8 +676,8 @@ export function CodStatsPage() {
       </div>
 
       <p style={{ color: "#666", marginTop: -8, marginBottom: 12 }}>
-        按订单创建时间统计。确认率 =（已发货 + 已签收）/ 全部订单；签收率 = 已签收 /
-        全部订单。订单数含全部订单（含无效、拒绝签收）；销售额不含无效、拒绝签收。
+        按订单创建时间统计。确认率 =（全部订单 − 无效订单）/ 全部订单；签收率 = 已签收订单 /
+        （已发货订单 + 已签收订单）。全部订单包含无效和拒绝签收；销售额不含无效、拒绝签收。
       </p>
 
       <Card size="small" style={{ marginBottom: 16 }}>
@@ -733,7 +743,7 @@ export function CodStatsPage() {
         >
           <Col flex="1 1 0">
             <Card size="small">
-              <Statistic title="订单数" value={summary?.order_count ?? 0} />
+              <Statistic title="订单数" value={summary?.total_count ?? 0} />
             </Card>
           </Col>
           <Col flex="1 1 0">
@@ -751,6 +761,7 @@ export function CodStatsPage() {
                 title="确认率"
                 value={formatRate(summary?.confirm_rate)}
               />
+              {summary && <RateCounts numerator={summary.total_count - summary.invalid_count} denominator={summary.total_count} />}
             </Card>
           </Col>
           <Col flex="1 1 0">
@@ -759,6 +770,7 @@ export function CodStatsPage() {
                 title="签收率"
                 value={formatRate(summary?.signed_rate)}
               />
+              {summary && <RateCounts numerator={summary.signed_count} denominator={summary.confirmed_count} />}
             </Card>
           </Col>
           <Col flex="1 1 0">

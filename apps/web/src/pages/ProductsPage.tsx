@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Input,
@@ -38,6 +38,7 @@ const statusColor: Record<ProductStatus, string> = {
 };
 
 type ListTab = "active" | "deleted";
+type OwnerOption = { id: string; display_name: string | null; is_active: boolean };
 
 const ACTIVE_STATUS_OPTIONS = (
   Object.entries(PRODUCT_STATUS_LABELS) as [ProductStatus, string][]
@@ -79,6 +80,9 @@ export function ProductsPage() {
   const [categoryId, setCategoryId] = useState<string | undefined>(
     () => searchParams.get("category_id") ?? undefined,
   );
+  const ownerId = canViewAllRegions ? searchParams.get("owner_id") || undefined : undefined;
+  const [owners, setOwners] = useState<OwnerOption[]>([]);
+  const [ownersLoading, setOwnersLoading] = useState(false);
   const [regions, setRegions] = useState<AddressLibrary[]>([]);
   const [regionsLoading, setRegionsLoading] = useState(false);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
@@ -87,14 +91,17 @@ export function ProductsPage() {
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
   const [data, setData] = useState<Product[]>([]);
+  const listRequest = useRef(0);
 
   const isDeletedTab = tab === "deleted";
 
   const load = useCallback(async () => {
+    const request = ++listRequest.current;
     // 必须先选定地区再拉列表（默认 ID / 无权限则其他）
     if (!regionId) {
       setData([]);
       setTotal(0);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -108,6 +115,7 @@ export function ProductsPage() {
       }
       if (q.trim()) params.set("q", q.trim());
       if (categoryId) params.set("category_id", categoryId);
+      if (ownerId) params.set("owner_id", ownerId);
       if (isDeletedTab) {
         params.set("status", "off_sale");
       } else if (status) {
@@ -117,6 +125,7 @@ export function ProductsPage() {
       const res = await apiFetch<Paginated<Product>>(
         `/api/products?${params.toString()}`,
       );
+      if (request !== listRequest.current) return;
       setData(res.data);
       setTotal(res.total);
       if (res.page !== page) {
@@ -124,6 +133,7 @@ export function ProductsPage() {
         return;
       }
     } catch (e) {
+      if (request !== listRequest.current) return;
       const msg = e instanceof Error ? e.message : "";
       if (page > 1 && /requested range not satisfiable/i.test(msg)) {
         setPage(1);
@@ -131,13 +141,29 @@ export function ProductsPage() {
       }
       message.error(msg || "加载失败");
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
-  }, [page, pageSize, q, status, regionId, categoryId, isDeletedTab]);
+  }, [page, pageSize, q, status, regionId, categoryId, ownerId, isDeletedTab]);
 
   useEffect(() => {
     void load();
+    return () => { listRequest.current += 1; };
   }, [load]);
+
+  useEffect(() => {
+    if (!canViewAllRegions) return;
+    const controller = new AbortController();
+    setOwnersLoading(true);
+    void apiFetch<{ data: OwnerOption[] }>("/api/products/owner-options", { signal: controller.signal })
+      .then((res) => { if (!controller.signal.aborted) setOwners(res.data); })
+      .catch((e: unknown) => {
+        if (!controller.signal.aborted) {
+          message.error(e instanceof Error ? e.message : "加载员工列表失败");
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setOwnersLoading(false); });
+    return () => controller.abort();
+  }, [canViewAllRegions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -474,6 +500,31 @@ export function ProductsPage() {
             { value: CATEGORY_UNSET, label: "未设置分类" },
           ]}
         />
+        {canViewAllRegions && (
+          <Select<string>
+            aria-label="按所属员工筛选"
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="全部员工"
+            loading={ownersLoading}
+            style={{ width: 180 }}
+            value={ownerId}
+            onChange={(value) => {
+              setPage(1);
+              setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                if (value) next.set("owner_id", value);
+                else next.delete("owner_id");
+                return next;
+              }, { replace: true });
+            }}
+            options={owners.map((owner) => ({
+              value: owner.id,
+              label: `${owner.display_name?.trim() || owner.id}${owner.is_active ? "" : "（已停用）"}`,
+            }))}
+          />
+        )}
         <Button onClick={() => void load()}>刷新</Button>
       </Space>
       <Table

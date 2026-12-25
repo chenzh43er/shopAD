@@ -455,6 +455,20 @@ export const productsRoutes = new Hono<{
   Variables: Variables;
 }>();
 
+productsRoutes.get("/owner-options", async (c) => {
+  if (!canViewAllProductLinks(c)) {
+    return c.json({ error: "仅超级管理员或主管可按员工筛选商品" }, 403);
+  }
+  const { data, error } = await createServiceClient(c.env)
+    .from("profiles")
+    .select("id, display_name, is_active")
+    .in("role", ["employee", "supervisor"])
+    .order("display_name")
+    .order("id");
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ data: data ?? [] });
+});
+
 productsRoutes.get("/", async (c) => {
   const page = parsePage(c.req.query("page"));
   const pageSize = parsePageSize(c.req.query("pageSize"));
@@ -462,6 +476,13 @@ productsRoutes.get("/", async (c) => {
   const status = c.req.query("status");
   const regionId = c.req.query("region_id")?.trim();
   const categoryId = c.req.query("category_id")?.trim();
+  const ownerId = c.req.query("owner_id")?.trim();
+  if (ownerId && !canViewAllProductLinks(c)) {
+    return c.json({ error: "仅超级管理员或主管可按员工筛选商品" }, 403);
+  }
+  if (ownerId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ownerId)) {
+    return c.json({ error: "员工 ID 无效" }, 400);
+  }
   const fields = (c.req.query("fields") ?? "list").trim().toLowerCase();
   const optionsOnly = fields === "options";
   const selectCols = optionsOnly
@@ -476,7 +497,7 @@ productsRoutes.get("/", async (c) => {
   let query = supabase
     .from("products")
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .select(selectCols as any, { count: "exact" })
+    .select((ownerId ? `${selectCols},owner_filter:product_owners!inner()` : selectCols) as any, { count: "exact" })
     .order("status", { ascending: false })
     .order("updated_at", { ascending: false })
     .range((page - 1) * pageSize, page * pageSize - 1);
@@ -495,6 +516,9 @@ productsRoutes.get("/", async (c) => {
   }
   query = scoped.query;
 
+  if (ownerId) {
+    query = query.eq("owner_filter.profile_id", ownerId);
+  }
   if (q) {
     query = query.ilike("name", `%${q}%`);
   }
