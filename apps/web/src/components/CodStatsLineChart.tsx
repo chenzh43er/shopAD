@@ -32,58 +32,62 @@ function formatSales(value: number): string {
 }
 
 /**
- * COD 统计双轴折线图：左轴订单数，右轴销售额。无第三方图表依赖。
+ * COD 统计双轴折线图：左轴订单数，右轴确认订单金额 / 已签收金额。
  */
 export function CodStatsLineChart({ series, height = 320 }: Props) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   // 图例可点选：默认两条都显示，至少保留一条
-  const [visible, setVisible] = useState({ orders: true, sales: true });
+  const [visible, setVisible] = useState({ orders: true, confirmed: true, signed: true });
   const showOrders = visible.orders;
-  const showSales = visible.sales;
+  const showConfirmed = visible.confirmed;
+  const showSigned = visible.signed;
+  const showAmounts = showConfirmed || showSigned;
 
-  const toggleSeries = (key: "orders" | "sales") => {
+  const toggleSeries = (key: "orders" | "confirmed" | "signed") => {
     setVisible((prev) => {
       const next = { ...prev, [key]: !prev[key] };
-      if (!next.orders && !next.sales) return prev;
+      if (!next.orders && !next.confirmed && !next.signed) return prev;
       return next;
     });
   };
 
   const chart = useMemo(() => {
     const padLeft = showOrders ? PAD.left : 16;
-    const padRight = showSales ? PAD.right : 16;
+    const padRight = showAmounts ? PAD.right : 16;
     const innerW = VIEW_W - padLeft - padRight;
     const innerH = height - PAD.top - PAD.bottom;
     const n = Math.max(series.length, 1);
     const maxOrders = showOrders
       ? niceMax(Math.max(...series.map((p) => p.order_count), 0))
       : 1;
-    const maxSales = showSales
-      ? niceMax(Math.max(...series.map((p) => p.sales_amount), 0))
+    const maxAmounts = showAmounts
+      ? niceMax(Math.max(...series.map((p) => Math.max(p.confirmed_amount, p.signed_amount)), 0))
       : 1;
 
     const xAt = (i: number) =>
       padLeft + (n === 1 ? innerW / 2 : (i / (n - 1)) * innerW);
     const yOrders = (v: number) =>
       PAD.top + innerH - (v / maxOrders) * innerH;
-    const ySales = (v: number) =>
-      PAD.top + innerH - (v / maxSales) * innerH;
+    const yAmount = (v: number) => PAD.top + innerH - (v / maxAmounts) * innerH;
 
     const orderPath = series
       .map((p, i) => `${i === 0 ? "M" : "L"} ${xAt(i)} ${yOrders(p.order_count)}`)
       .join(" ");
-    const salesPath = series
+    const confirmedPath = series
       .map(
-        (p, i) => `${i === 0 ? "M" : "L"} ${xAt(i)} ${ySales(p.sales_amount)}`,
+        (p, i) => `${i === 0 ? "M" : "L"} ${xAt(i)} ${yAmount(p.confirmed_amount)}`,
       )
+      .join(" ");
+    const signedPath = series
+      .map((p, i) => `${i === 0 ? "M" : "L"} ${xAt(i)} ${yAmount(p.signed_amount)}`)
       .join(" ");
 
     const orderTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
       value: maxOrders * t,
       y: PAD.top + innerH * (1 - t),
     }));
-    const salesTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
-      value: maxSales * t,
+    const amountTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+      value: maxAmounts * t,
       y: PAD.top + innerH * (1 - t),
     }));
 
@@ -96,14 +100,15 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
       padRight,
       xAt,
       yOrders,
-      ySales,
+      yAmount,
       orderPath,
-      salesPath,
+      confirmedPath,
+      signedPath,
       orderTicks,
-      salesTicks,
+      amountTicks,
       labelStep,
     };
-  }, [series, height, showOrders, showSales]);
+  }, [series, height, showOrders, showAmounts]);
 
   const hover = hoverIndex != null ? series[hoverIndex] : null;
   const tipLeftPct =
@@ -123,7 +128,7 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
           width="100%"
           height={height}
           role="img"
-          aria-label="COD 订单数与销售额折线图"
+          aria-label="COD 订单数、确认订单金额与已签收金额折线图"
           className="cod-stats-chart-svg"
         >
           {chart.orderTicks.map((t, i) => (
@@ -153,8 +158,8 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
               ))
             : null}
 
-          {showSales
-            ? chart.salesTicks.map((t, i) => (
+          {showAmounts
+            ? chart.amountTicks.map((t, i) => (
                 <text
                   key={`rs-${i}`}
                   x={VIEW_W - chart.padRight + 8}
@@ -193,15 +198,18 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
               strokeLinecap="round"
             />
           ) : null}
-          {showSales ? (
+          {showConfirmed ? (
             <path
-              d={chart.salesPath}
+              d={chart.confirmedPath}
               fill="none"
               stroke="#fa8c16"
               strokeWidth={2.25}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
+          ) : null}
+          {showSigned ? (
+            <path d={chart.signedPath} fill="none" stroke="#52c41a" strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" />
           ) : null}
 
           {series.map((p, i) => (
@@ -214,14 +222,15 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
                   fill="#1677ff"
                 />
               ) : null}
-              {showSales ? (
+              {showConfirmed ? (
                 <circle
                   cx={chart.xAt(i)}
-                  cy={chart.ySales(p.sales_amount)}
+                  cy={chart.yAmount(p.confirmed_amount)}
                   r={hoverIndex === i ? 4.5 : 3}
                   fill="#fa8c16"
                 />
               ) : null}
+              {showSigned ? <circle cx={chart.xAt(i)} cy={chart.yAmount(p.signed_amount)} r={hoverIndex === i ? 4.5 : 3} fill="#52c41a" /> : null}
               <rect
                 x={
                   chart.xAt(i) -
@@ -266,10 +275,16 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
                 含无效 {hover.invalid_count} · 拒收 {hover.refused_count}
               </div>
             ) : null}
-            {showSales ? (
-              <div className="cod-stats-chart-tooltip-row is-sales">
-                <span>销售额</span>
-                <strong>{formatSales(hover.sales_amount)}</strong>
+            {showConfirmed ? (
+              <div className="cod-stats-chart-tooltip-row is-confirmed">
+                <span>确认订单金额</span>
+                <strong>{formatSales(hover.confirmed_amount)}</strong>
+              </div>
+            ) : null}
+            {showSigned ? (
+              <div className="cod-stats-chart-tooltip-row is-signed">
+                <span>已签收金额</span>
+                <strong>{formatSales(hover.signed_amount)}</strong>
               </div>
             ) : null}
           </div>
@@ -285,14 +300,8 @@ export function CodStatsLineChart({ series, height = 320 }: Props) {
         >
           订单数
         </button>
-        <button
-          type="button"
-          className={`cod-stats-legend-item is-sales${showSales ? "" : " is-off"}`}
-          aria-pressed={showSales}
-          onClick={() => toggleSeries("sales")}
-        >
-          销售额
-        </button>
+        <button type="button" className={`cod-stats-legend-item is-confirmed${showConfirmed ? "" : " is-off"}`} aria-pressed={showConfirmed} onClick={() => toggleSeries("confirmed")}>确认订单金额</button>
+        <button type="button" className={`cod-stats-legend-item is-signed${showSigned ? "" : " is-off"}`} aria-pressed={showSigned} onClick={() => toggleSeries("signed")}>已签收金额</button>
       </div>
     </div>
   );

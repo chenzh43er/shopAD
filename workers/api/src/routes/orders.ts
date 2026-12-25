@@ -1984,6 +1984,8 @@ function buildEmptyBuckets(
         invalid_count: 0,
         refused_count: 0,
         sales_amount: 0,
+        confirmed_amount: 0,
+        signed_amount: 0,
       });
       if (key === endKey) break;
       cur = addLocalDays(cur, 1);
@@ -2005,6 +2007,8 @@ function buildEmptyBuckets(
         invalid_count: 0,
         refused_count: 0,
         sales_amount: 0,
+        confirmed_amount: 0,
+        signed_amount: 0,
       });
       if (key === endKey) break;
       cur = addLocalDays(cur, 7);
@@ -2024,6 +2028,8 @@ function buildEmptyBuckets(
       invalid_count: 0,
       refused_count: 0,
       sales_amount: 0,
+      confirmed_amount: 0,
+      signed_amount: 0,
     });
     if (key === endKey) break;
     cur = addLocalMonths(cur, 1);
@@ -2091,6 +2097,8 @@ function emptyPeriodSnapshot(
     total_count: 0,
     order_count: 0,
     sales_amount: 0,
+    confirmed_amount: 0,
+    signed_amount: 0,
     invalid_count: 0,
     refused_count: 0,
     refused_amount: 0,
@@ -2140,6 +2148,8 @@ function finalizePeriodSnapshot(
   return {
     ...snap,
     sales_amount: roundMoney(snap.sales_amount),
+    confirmed_amount: roundMoney(snap.confirmed_amount),
+    signed_amount: roundMoney(snap.signed_amount),
     refused_amount: roundMoney(snap.refused_amount),
     confirm_rate: ratePct(snap.total_count - snap.invalid_count, snap.total_count),
     signed_rate: ratePct(
@@ -2168,6 +2178,10 @@ function buildPeriodCompare(
     order_count_change_pct: changePct(cur.order_count, prev.order_count),
     sales_amount_delta: roundMoney(cur.sales_amount - prev.sales_amount),
     sales_amount_change_pct: changePct(cur.sales_amount, prev.sales_amount),
+    confirmed_amount_delta: roundMoney(cur.confirmed_amount - prev.confirmed_amount),
+    confirmed_amount_change_pct: changePct(cur.confirmed_amount, prev.confirmed_amount),
+    signed_amount_delta: roundMoney(cur.signed_amount - prev.signed_amount),
+    signed_amount_change_pct: changePct(cur.signed_amount, prev.signed_amount),
     invalid_count_delta: cur.invalid_count - prev.invalid_count,
     refused_amount_delta: roundMoney(cur.refused_amount - prev.refused_amount),
     refused_count_delta: cur.refused_count - prev.refused_count,
@@ -2387,6 +2401,8 @@ ordersRoutes.get("/cod-stats", async (c) => {
       total_count: 0,
       order_count: 0,
       sales_amount: 0,
+      confirmed_amount: 0,
+      signed_amount: 0,
       invalid_count: 0,
       refused_count: 0,
       refused_amount: 0,
@@ -2429,6 +2445,8 @@ ordersRoutes.get("/cod-stats", async (c) => {
   let totalCount = 0;
   let orderCount = 0;
   let salesAmount = 0;
+  let confirmedAmount = 0;
+  let signedAmount = 0;
   let invalidCount = 0;
   let refusedCount = 0;
   let refusedAmount = 0;
@@ -2499,6 +2517,8 @@ ordersRoutes.get("/cod-stats", async (c) => {
         orderCount += 1;
         if (shipped) shippedCount += 1;
         if (signed) signedCount += 1;
+        if (status !== "cancelled") confirmedAmount += amount;
+        if (signed) signedAmount += amount;
 
         const key = bucketKeyForOrder(
           row.created_at,
@@ -2519,6 +2539,10 @@ ordersRoutes.get("/cod-stats", async (c) => {
           salesAmount += amount;
           if (point) point.sales_amount += amount;
         }
+        if (status !== "cancelled") {
+          if (point) point.confirmed_amount += amount;
+        }
+        if (signed && point) point.signed_amount += amount;
       }
 
       if (periodTarget) {
@@ -2526,6 +2550,8 @@ ordersRoutes.get("/cod-stats", async (c) => {
         periodTarget.order_count += 1;
         if (shipped) periodTarget.confirmed_count += 1;
         if (signed) periodTarget.signed_count += 1;
+        if (status !== "cancelled") periodTarget.confirmed_amount += amount;
+        if (signed) periodTarget.signed_amount += amount;
         if (status === "cancelled") {
           periodTarget.invalid_count += 1;
         } else if (status === "cod_refused") {
@@ -2549,6 +2575,8 @@ ordersRoutes.get("/cod-stats", async (c) => {
       total_count: totalCount,
       order_count: orderCount,
       sales_amount: roundMoney(salesAmount),
+      confirmed_amount: roundMoney(confirmedAmount),
+      signed_amount: roundMoney(signedAmount),
       invalid_count: invalidCount,
       refused_count: refusedCount,
       refused_amount: roundMoney(refusedAmount),
@@ -2560,6 +2588,8 @@ ordersRoutes.get("/cod-stats", async (c) => {
     series: series.map((p) => ({
       ...p,
       sales_amount: roundMoney(p.sales_amount),
+      confirmed_amount: roundMoney(p.confirmed_amount),
+      signed_amount: roundMoney(p.signed_amount),
     })),
     period_compare: buildCompare(),
   };

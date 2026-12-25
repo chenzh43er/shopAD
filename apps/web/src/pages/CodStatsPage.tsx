@@ -133,10 +133,25 @@ function formatPct(value: number | null): string {
   return `${sign}${value.toFixed(1)}%`;
 }
 
-function RateCounts({ numerator, denominator }: { numerator: number; denominator: number }) {
+function RateCounts({
+  numeratorLabel,
+  denominatorLabel,
+  numerator,
+  denominator,
+}: {
+  numeratorLabel: string;
+  denominatorLabel: string;
+  numerator: number;
+  denominator: number;
+}) {
   return (
     <div className="cod-stats-rate-counts">
-      {numerator.toLocaleString("zh-CN")} / {denominator.toLocaleString("zh-CN")}
+      <div className="cod-stats-rate-counts-label">
+        {numeratorLabel} / {denominatorLabel}
+      </div>
+      <div className="cod-stats-rate-counts-values">
+        {numerator.toLocaleString("zh-CN")} / {denominator.toLocaleString("zh-CN")}
+      </div>
     </div>
   );
 }
@@ -212,25 +227,17 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
             {compare.previous_title} {previous.total_count}
           </div>
         </Col>
-        <Col flex="1 1 0">
-          <Statistic
-            title="销售额"
-            value={current.sales_amount}
-            precision={2}
-          />
-          <CompareHint
-            delta={compare.sales_amount_delta}
-            pct={compare.sales_amount_change_pct}
-            previousTitle={compare.previous_title}
-            precision={2}
-          />
-          <div className="cod-stats-today-yesterday">
-            {compare.previous_title} {previous.sales_amount.toFixed(2)}
-          </div>
+        <Col flex="1 1 0" className="cod-stats-amount-column">
+          <Statistic title="确认订单金额" value={current.confirmed_amount} precision={2} valueStyle={{ fontSize: 16 }} />
+          <CompareHint delta={compare.confirmed_amount_delta} pct={compare.confirmed_amount_change_pct} previousTitle={compare.previous_title} precision={2} />
+          <div className="cod-stats-today-yesterday">{compare.previous_title} {previous.confirmed_amount.toFixed(2)}</div>
+          <Statistic title="已签收金额" value={current.signed_amount} precision={2} valueStyle={{ fontSize: 16 }} />
+          <CompareHint delta={compare.signed_amount_delta} pct={compare.signed_amount_change_pct} previousTitle={compare.previous_title} precision={2} />
+          <div className="cod-stats-today-yesterday">{compare.previous_title} {previous.signed_amount.toFixed(2)}</div>
         </Col>
         <Col flex="1 1 0">
           <Statistic title="确认率" value={formatRate(current.confirm_rate)} />
-          <RateCounts numerator={current.total_count - current.invalid_count} denominator={current.total_count} />
+          <RateCounts numeratorLabel="非无效订单" denominatorLabel="全部订单" numerator={current.total_count - current.invalid_count} denominator={current.total_count} />
           {compare.confirm_rate_delta == null ? (
             <Text type="secondary" style={{ fontSize: 12 }}>
               较{compare.previous_title} —
@@ -251,7 +258,7 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
         </Col>
         <Col flex="1 1 0">
           <Statistic title="签收率" value={formatRate(current.signed_rate)} />
-          <RateCounts numerator={current.signed_count} denominator={current.confirmed_count + current.refused_count} />
+          <RateCounts numeratorLabel="已签收订单" denominatorLabel="已发货 + 已签收 + 拒收" numerator={current.signed_count} denominator={current.confirmed_count + current.refused_count} />
           {compare.signed_rate_delta == null ? (
             <Text type="secondary" style={{ fontSize: 12 }}>
               较{compare.previous_title} —
@@ -676,8 +683,7 @@ export function CodStatsPage() {
       </div>
 
       <p style={{ color: "#666", marginTop: -8, marginBottom: 12 }}>
-        按订单创建时间统计。确认率 =（全部订单 − 无效订单）/ 全部订单；签收率 = 已签收订单 /
-        （已发货订单 + 已签收订单）。全部订单包含无效和拒绝签收；销售额不含无效、拒绝签收。
+        按订单创建时间统计。确认率 =（全部订单 − 无效订单）/ 全部订单；确认订单金额为全部非无效订单金额（含拒收）。签收率 = 已签收订单 /（已发货 + 已签收 + 拒收）；已签收金额为已签收订单金额。
       </p>
 
       <Card size="small" style={{ marginBottom: 16 }}>
@@ -746,13 +752,10 @@ export function CodStatsPage() {
               <Statistic title="订单数" value={summary?.total_count ?? 0} />
             </Card>
           </Col>
-          <Col flex="1 1 0">
+          <Col flex="1 1 0" className="cod-stats-amount-column">
             <Card size="small">
-              <Statistic
-                title="销售额"
-                value={summary?.sales_amount ?? 0}
-                precision={2}
-              />
+              <Statistic title="确认订单金额" value={summary?.confirmed_amount ?? 0} precision={2} valueStyle={{ fontSize: 16 }} />
+              <Statistic title="已签收金额" value={summary?.signed_amount ?? 0} precision={2} valueStyle={{ fontSize: 16 }} />
             </Card>
           </Col>
           <Col flex="1 1 0">
@@ -761,7 +764,7 @@ export function CodStatsPage() {
                 title="确认率"
                 value={formatRate(summary?.confirm_rate)}
               />
-              {summary && <RateCounts numerator={summary.total_count - summary.invalid_count} denominator={summary.total_count} />}
+              {summary && <RateCounts numeratorLabel="非无效订单" denominatorLabel="全部订单" numerator={summary.total_count - summary.invalid_count} denominator={summary.total_count} />}
             </Card>
           </Col>
           <Col flex="1 1 0">
@@ -770,7 +773,7 @@ export function CodStatsPage() {
                 title="签收率"
                 value={formatRate(summary?.signed_rate)}
               />
-              {summary && <RateCounts numerator={summary.signed_count} denominator={summary.confirmed_count + summary.refused_count} />}
+              {summary && <RateCounts numeratorLabel="已签收订单" denominatorLabel="已发货 + 已签收 + 拒收" numerator={summary.signed_count} denominator={summary.confirmed_count + summary.refused_count} />}
             </Card>
           </Col>
           <Col flex="1 1 0">
@@ -808,7 +811,7 @@ export function CodStatsPage() {
           title="趋势（按创建时间）"
           extra={
             <Text type="secondary">
-              左轴订单数 · 右轴销售额 · 点图例切换
+              左轴订单数 · 右轴订单金额 · 点图例切换
             </Text>
           }
         >

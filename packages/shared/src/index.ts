@@ -1130,8 +1130,12 @@ export interface CodStatsSeriesPoint {
   invalid_count: number;
   /** 拒绝签收订单数（cod_refused），仅用于 tooltip 拆分 */
   refused_count: number;
-  /** 有效销售额（不含无效、拒绝签收） */
+  /** 兼容字段：有效销售额（不含无效、拒绝签收） */
   sales_amount: number;
+  /** 确认订单金额：全部非无效订单金额（含拒收） */
+  confirmed_amount: number;
+  /** 已签收订单金额 */
+  signed_amount: number;
 }
 
 /** COD 订单统计汇总（筛选区间合计） */
@@ -1140,8 +1144,12 @@ export interface CodStatsSummary {
   total_count: number;
   /** 全部订单数（含 cancelled / cod_refused）；与 total_count 同值 */
   order_count: number;
-  /** 有效销售额 */
+  /** 兼容字段：有效销售额（不含无效、拒绝签收） */
   sales_amount: number;
+  /** 确认订单金额：全部非无效订单金额（含拒收） */
+  confirmed_amount: number;
+  /** 已签收订单金额 */
+  signed_amount: number;
   /** 无效订单数 */
   invalid_count: number;
   /** 拒绝签收订单数 */
@@ -1176,6 +1184,8 @@ export interface CodStatsPeriodSnapshot {
   total_count: number;
   order_count: number;
   sales_amount: number;
+  confirmed_amount: number;
+  signed_amount: number;
   invalid_count: number;
   refused_count: number;
   refused_amount: number;
@@ -1207,6 +1217,10 @@ export interface CodStatsPeriodCompare {
   order_count_change_pct: number | null;
   sales_amount_delta: number;
   sales_amount_change_pct: number | null;
+  confirmed_amount_delta: number;
+  confirmed_amount_change_pct: number | null;
+  signed_amount_delta: number;
+  signed_amount_change_pct: number | null;
   invalid_count_delta: number;
   refused_amount_delta: number;
   refused_count_delta: number;

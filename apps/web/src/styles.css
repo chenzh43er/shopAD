@@ -490,15 +490,33 @@ a {
   height: 100%;
 }
 
+.cod-stats-amount-column .ant-statistic + .ant-statistic {
+  margin-top: 8px;
+}
+
 .cod-stats-today-card {
   border-color: #91caff !important;
   background: linear-gradient(180deg, #f0f7ff 0%, #fff 48%);
 }
 
 .cod-stats-rate-counts {
+  min-width: 0;
+  max-width: 100%;
+  color: #8c8c8c;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.cod-stats-rate-counts-label {
+  overflow-wrap: anywhere;
+}
+
+.cod-stats-rate-counts-values {
+  margin-top: 1px;
   color: #595959;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .cod-stats-today-yesterday {
@@ -583,6 +601,14 @@ a {
   color: #fa8c16;
 }
 
+.cod-stats-chart-tooltip-row.is-confirmed strong {
+  color: #fa8c16;
+}
+
+.cod-stats-chart-tooltip-row.is-signed strong {
+  color: #52c41a;
+}
+
 .cod-stats-chart-legend {
   display: flex;
   flex-wrap: wrap;
@@ -613,6 +639,14 @@ a {
 
 .cod-stats-legend-item.is-sales {
   color: #fa8c16;
+}
+
+.cod-stats-legend-item.is-confirmed {
+  color: #fa8c16;
+}
+
+.cod-stats-legend-item.is-signed {
+  color: #52c41a;
 }
 
 button.cod-stats-legend-item {
