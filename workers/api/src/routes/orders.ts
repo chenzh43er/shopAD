@@ -2125,7 +2125,7 @@ function rateDelta(
   return Math.round((current - previous) * 10) / 10;
 }
 
-/** 签收率分母：当前状态为已发货或已签收，不含拒收。 */
+/** 签收率分母包含已发货、已签收和拒收订单。 */
 function isShippedStatus(status: string): boolean {
   return status === "cod_shipped" || status === "cod_completed";
 }
@@ -2142,7 +2142,10 @@ function finalizePeriodSnapshot(
     sales_amount: roundMoney(snap.sales_amount),
     refused_amount: roundMoney(snap.refused_amount),
     confirm_rate: ratePct(snap.total_count - snap.invalid_count, snap.total_count),
-    signed_rate: ratePct(snap.signed_count, snap.confirmed_count),
+    signed_rate: ratePct(
+      snap.signed_count,
+      snap.confirmed_count + snap.refused_count,
+    ),
   };
 }
 
@@ -2274,7 +2277,7 @@ function buildPeriodComparePlan(
  * COD 订单统计：按创建时间分桶折线数据 + 区间汇总。
  * 无效订单（cancelled）与拒绝签收（cod_refused）不计入有效订单数 / 销售额，
  * 但分别计入 invalid_count 与 refused_amount，并计入 total_count。
- * 确认率 =（全部订单 - 无效订单）/ 全部订单；签收率 = 已签收 /（已发货 + 已签收）。
+ * 确认率 =（全部订单 - 无效订单）/ 全部订单；签收率 = 已签收 /（已发货 + 已签收 + 拒收）。
  * 额外返回当前周期 vs 上一周期对比（日/周/月）。
  */
 ordersRoutes.get("/cod-stats", async (c) => {
@@ -2552,7 +2555,7 @@ ordersRoutes.get("/cod-stats", async (c) => {
       confirmed_count: shippedCount,
       signed_count: signedCount,
       confirm_rate: ratePct(totalCount - invalidCount, totalCount),
-      signed_rate: ratePct(signedCount, shippedCount),
+      signed_rate: ratePct(signedCount, shippedCount + refusedCount),
     },
     series: series.map((p) => ({
       ...p,

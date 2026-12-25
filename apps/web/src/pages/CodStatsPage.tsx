@@ -251,7 +251,7 @@ function PeriodComparePanel({ compare }: { compare: CodStatsPeriodCompare }) {
         </Col>
         <Col flex="1 1 0">
           <Statistic title="签收率" value={formatRate(current.signed_rate)} />
-          <RateCounts numerator={current.signed_count} denominator={current.confirmed_count} />
+          <RateCounts numerator={current.signed_count} denominator={current.confirmed_count + current.refused_count} />
           {compare.signed_rate_delta == null ? (
             <Text type="secondary" style={{ fontSize: 12 }}>
               较{compare.previous_title} —
@@ -770,7 +770,7 @@ export function CodStatsPage() {
                 title="签收率"
                 value={formatRate(summary?.signed_rate)}
               />
-              {summary && <RateCounts numerator={summary.signed_count} denominator={summary.confirmed_count} />}
+              {summary && <RateCounts numerator={summary.signed_count} denominator={summary.confirmed_count + summary.refused_count} />}
             </Card>
           </Col>
           <Col flex="1 1 0">
