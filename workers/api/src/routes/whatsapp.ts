@@ -349,6 +349,7 @@ export function registerPublicWhatsappRoutes(
   app: Hono<{ Bindings: Env; Variables: Variables }>,
 ) {
   app.get("/api/public/whatsapp", async (c) => {
+    c.header("Cache-Control", "no-store");
     const supabase = createServiceClient(c.env);
     const { data, error } = await supabase
       .from("whatsapp_numbers")
@@ -365,6 +366,7 @@ export function registerPublicWhatsappRoutes(
    * 所有号码都满 1000 条时不切换，返回 over_quota 让调用方照常发但计费。
    */
   app.post("/api/public/whatsapp/next", async (c) => {
+    c.header("Cache-Control", "no-store");
     if (!(await authorizeWhatsappWrite(c.req.header("x-whatsapp-internal-secret"), c.env.WHATSAPP_INTERNAL_SECRET))) {
       return c.json({ error: "Unauthorized" }, 401);
     }
